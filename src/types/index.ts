@@ -74,7 +74,8 @@ export type MenuId =
   | 'trade-in'
   | 'leads'
   | 'bookings'
-  | 'todo';
+  | 'todo'
+  | 'account-profile';
 
 export type DataScopeFilter = 'all' | 'actual' | 'demo';
 

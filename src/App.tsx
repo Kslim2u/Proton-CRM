@@ -11,6 +11,7 @@ import { LeadsView } from './components/LeadsView';
 import { BookingsView } from './components/BookingsView';
 import { TradeInView } from './components/TradeInView';
 import { TodoView } from './components/TodoView';
+import { AccountProfileView } from './components/AccountProfileView';
 import { MenuId } from './types';
 
 const AppContent: React.FC = () => {
@@ -48,6 +49,7 @@ const AppContent: React.FC = () => {
         {activeMenu === 'leads' && <LeadsView onNavigate={setActiveMenu} />}
         {activeMenu === 'bookings' && <BookingsView onNavigate={setActiveMenu} />}
         {activeMenu === 'todo' && <TodoView />}
+        {activeMenu === 'account-profile' && <AccountProfileView />}
       </AppShell>
     </SalesDataProvider>
   );

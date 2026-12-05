@@ -8,6 +8,7 @@ import {
   sendPasswordResetEmail,
   updateProfile,
   signOut,
+  onIdTokenChanged,
 } from 'firebase/auth';
 import {
   collection,
@@ -59,6 +60,11 @@ interface AuthContextValue {
   sendResetEmail: (email: string) => Promise<void>;
   resendVerification: () => Promise<void>;
   refreshVerification: () => Promise<boolean>;
+  updateAccountProfile: (params: {
+    displayName: string;
+    branch?: string;
+    phone?: string;
+  }) => Promise<void>;
   updateTeamMemberRole: (uid: string, role: UserRole, isActive: boolean) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -74,9 +80,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     Boolean(getGoogleAccessToken())
   );
   const [googleConnecting, setGoogleConnecting] = useState(false);
+  const [, setAuthRevision] = useState(0);
 
   useEffect(() => {
     return subscribeGoogleTokenState(setGoogleConnected);
+  }, []);
+
+  useEffect(() => {
+    return onIdTokenChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthRevision((v) => v + 1);
+    });
   }, []);
 
   const ensureUserProfile = useCallback(async (firebaseUser: User, branchHint?: string) => {
@@ -230,8 +244,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }) => {
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
     await updateProfile(cred.user, { displayName: displayName.trim() });
+    await cred.user.reload();
     await sendEmailVerification(cred.user);
-    setUser({ ...cred.user });
+    setUser(auth.currentUser ?? cred.user);
+    setAuthRevision((v) => v + 1);
   };
 
   const loginWithEmail = async (email: string, password: string) => {
@@ -276,7 +292,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!auth.currentUser) return false;
     await auth.currentUser.reload();
     const refreshed = auth.currentUser;
-    setUser(refreshed ? ({ ...refreshed } as User) : null);
+    setUser(refreshed);
+    setAuthRevision((v) => v + 1);
     if (refreshed && refreshed.emailVerified) {
       await ensureUserProfile(refreshed);
       const userSnap = await getDoc(doc(db, 'users', refreshed.uid));
@@ -286,6 +303,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return true;
     }
     return false;
+  };
+
+  const updateAccountProfile = async ({
+    displayName,
+    branch,
+    phone,
+  }: {
+    displayName: string;
+    branch?: string;
+    phone?: string;
+  }) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('No active user session.');
+
+    const cleanName = displayName.trim().slice(0, 100);
+    if (!cleanName) throw new Error('Display name is required.');
+    const cleanBranch = (branch ?? '').trim().slice(0, 100);
+    const cleanPhone = (phone ?? '').trim().slice(0, 30);
+
+    await updateProfile(currentUser, { displayName: cleanName });
+    setUser(auth.currentUser ?? currentUser);
+    setAuthRevision((v) => v + 1);
+
+    try {
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        displayName: cleanName,
+        branch: cleanBranch,
+        phone: cleanPhone,
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'teamDirectory', currentUser.uid), {
+        displayName: cleanName,
+        branch: cleanBranch,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `users/${currentUser.uid}`);
+    }
   };
 
   const updateTeamMemberRole = async (
@@ -338,6 +393,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sendResetEmail,
         resendVerification,
         refreshVerification,
+        updateAccountProfile,
         updateTeamMemberRole,
         logout,
       }}
