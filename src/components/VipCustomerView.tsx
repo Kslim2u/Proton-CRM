@@ -361,6 +361,9 @@ export const VipCustomerView: React.FC = () => {
     setSyncingCalendar(true);
     setActionMsg(null);
     try {
+      if (!googleConnected) {
+        await connectGoogleWorkspace();
+      }
       const eventsToCreate = [
         {
           reminderId: `${vip.id}_ins_30`,
