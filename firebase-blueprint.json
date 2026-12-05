@@ -1,0 +1,273 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated dealership user profile with role-based access control and PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "branch": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["Admin", "Manager", "Sales Advisor"] },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "TeamMember": {
+      "title": "TeamMember",
+      "description": "Non-PII staff directory entry for advisor assignment dropdowns and role display.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "branch": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["Admin", "Manager", "Sales Advisor"] },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "SalesReportEntry": {
+      "title": "SalesReportEntry",
+      "description": "Individual Proton car sales stage tracking record preventing duplicate order counting.",
+      "type": "object",
+      "properties": {
+        "orderRef": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "year": { "type": "integer" },
+        "month": { "type": "integer" },
+        "model": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "stage": { "type": "string", "enum": ["Booking", "Pending", "Request", "Register", "Delivered"] },
+        "quantity": { "type": "integer" },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "advisorName": { "type": "string", "maxLength": 100 },
+        "assignedAdvisorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visibleToUids": { "type": "array" },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderRef", "year", "month", "model", "stage", "quantity", "assignedAdvisorId", "ownerId", "isDemo", "createdAt", "updatedAt"]
+    },
+    "VipCustomer": {
+      "title": "VipCustomer",
+      "description": "VIP Proton customer profile with vehicle details, expiry dates, and Google Drive file links.",
+      "type": "object",
+      "properties": {
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phoneNumber": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 200 },
+        "registrationDate": { "type": "string", "maxLength": 20 },
+        "carModel": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "carPlateNumber": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "insuranceExpiryDate": { "type": "string", "maxLength": 20 },
+        "roadTaxExpiryDate": { "type": "string", "maxLength": 20 },
+        "remarks": { "type": "string", "maxLength": 1000 },
+        "driveFiles": { "type": "array" },
+        "calendarSyncedAt": { "type": "string", "maxLength": 40 },
+        "assignedAdvisorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedAdvisorName": { "type": "string", "maxLength": 100 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visibleToUids": { "type": "array" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerName", "phoneNumber", "carModel", "carPlateNumber", "insuranceExpiryDate", "roadTaxExpiryDate", "assignedAdvisorId", "ownerId", "isDemo", "createdAt", "updatedAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Automotive CRM lead record with trade-in details, follow-up history, and booking conversion tracking.",
+      "type": "object",
+      "properties": {
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "leadSource": { "type": "string", "enum": ["Walk In", "Social Media", "Roadshow", "Referral"] },
+        "modelInterest": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "tradeIn": { "type": "object" },
+        "testDrive": { "type": "string", "enum": ["Yes", "No"] },
+        "occupation": { "type": "string", "maxLength": 100 },
+        "location": { "type": "string", "maxLength": 150 },
+        "expectedPurchaseDate": { "type": "string", "maxLength": 20 },
+        "competitor": { "type": "string", "maxLength": 100 },
+        "nextFollowUpDate": { "type": "string", "maxLength": 20 },
+        "leadStatus": { "type": "string", "enum": ["Cold", "Warm", "Hot"] },
+        "remarks": { "type": "string", "maxLength": 1000 },
+        "followUpHistory": { "type": "array" },
+        "convertedBookingId": { "type": "string", "maxLength": 128 },
+        "assignedAdvisorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedAdvisorName": { "type": "string", "maxLength": 100 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visibleToUids": { "type": "array" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerName", "phone", "leadSource", "modelInterest", "testDrive", "leadStatus", "assignedAdvisorId", "ownerId", "isDemo", "createdAt", "updatedAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Customer booking and 6-stage delivery progress workflow record.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "carModel": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "carNumber": { "type": "string", "maxLength": 30 },
+        "tradeIn": { "type": "string", "maxLength": 250 },
+        "pendingDocuments": { "type": "object" },
+        "requestStock": { "type": "object" },
+        "louDate": { "type": "object" },
+        "allocation": { "type": "object" },
+        "preDelivery": { "type": "object" },
+        "delivery": { "type": "object" },
+        "nextFollowUpDate": { "type": "string", "maxLength": 20 },
+        "currentStage": { "type": "string", "enum": ["Pending Documents", "Request Stock", "LOU Date", "Allocation", "Pre-Delivery", "Delivered"] },
+        "advisorNotifiedAt": { "type": "string", "maxLength": 40 },
+        "convertedVipId": { "type": "string", "maxLength": 128 },
+        "assignedAdvisorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedAdvisorName": { "type": "string", "maxLength": 100 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visibleToUids": { "type": "array" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerName", "carModel", "currentStage", "assignedAdvisorId", "ownerId", "isDemo", "createdAt", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Sales advisor operational task with Google Calendar sync metadata.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Test Drive Appointment", "Roadshow", "Video Shooting", "Video Upload Date"] },
+        "dateTime": { "type": "string", "minLength": 8, "maxLength": 40 },
+        "customerContact": { "type": "string", "maxLength": 150 },
+        "location": { "type": "string", "maxLength": 200 },
+        "assignedPersonId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedPersonName": { "type": "string", "maxLength": 100 },
+        "reminderMinutes": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Completed"] },
+        "remarks": { "type": "string", "maxLength": 1000 },
+        "googleCalendarEventId": { "type": "string", "maxLength": 200 },
+        "googleCalendarHtmlLink": { "type": "string", "maxLength": 500 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visibleToUids": { "type": "array" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "dateTime", "assignedPersonId", "status", "ownerId", "isDemo", "createdAt", "updatedAt"]
+    },
+    "Reminder": {
+      "title": "Reminder",
+      "description": "Automated renewal, follow-up, and advisor alert record synced with Google Calendar.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["Insurance 30d", "Insurance 14d", "Insurance 7d", "Road Tax", "Lead Follow Up", "Booking Follow Up", "Task"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetCollection": { "type": "string", "enum": ["vipCustomers", "leads", "bookings", "tasks"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "carPlateNumber": { "type": "string", "maxLength": 20 },
+        "dueDate": { "type": "string", "minLength": 8, "maxLength": 40 },
+        "daysBefore": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Pending", "Notified", "Completed"] },
+        "googleCalendarEventId": { "type": "string", "maxLength": 200 },
+        "googleCalendarHtmlLink": { "type": "string", "maxLength": 500 },
+        "assignedAdvisorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visibleToUids": { "type": "array" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "targetId", "targetCollection", "title", "dueDate", "status", "assignedAdvisorId", "ownerId", "isDemo", "createdAt", "updatedAt"]
+    },
+    "CarModelItem": {
+      "title": "CarModelItem",
+      "description": "Custom Proton vehicle model added by dealership staff for Sales Report and CRM dropdowns.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isActive": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "isActive", "ownerId", "createdAt", "updatedAt"]
+    },
+    "TradeInRecord": {
+      "title": "TradeInRecord",
+      "description": "Trade-in vehicle valuation record with model, spec, year, platform, offer price, and profit.",
+      "type": "object",
+      "properties": {
+        "model": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "spec": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "year": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "platform": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "offerPrice": { "type": "number" },
+        "profit": { "type": "number" },
+        "assignedAdvisorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedAdvisorName": { "type": "string", "maxLength": 100 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visibleToUids": { "type": "array" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["model", "spec", "year", "platform", "offerPrice", "profit", "assignedAdvisorId", "ownerId", "isDemo", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles with RBAC role and PII."
+    },
+    "/teamDirectory/{userId}": {
+      "schema": { "$ref": "#/entities/TeamMember" },
+      "description": "Non-PII staff directory for role badges and advisor assignments."
+    },
+    "/salesReports/{reportId}": {
+      "schema": { "$ref": "#/entities/SalesReportEntry" },
+      "description": "Monthly vehicle sales tracking records by model and stage."
+    },
+    "/vipCustomers/{customerId}": {
+      "schema": { "$ref": "#/entities/VipCustomer" },
+      "description": "VIP customer profiles with vehicle documents and renewal schedules."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "CRM leads with trade-in details, follow-up notes, and conversion links."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Customer bookings and 6-stage delivery progress tracking."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Sales team to-do tasks and calendar events."
+    },
+    "/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/Reminder" },
+      "description": "Renewal, follow-up, and task reminders."
+    },
+    "/carModels/{modelId}": {
+      "schema": { "$ref": "#/entities/CarModelItem" },
+      "description": "Custom dealership vehicle models synced across Sales Report, Leads, Bookings, and VIPs."
+    },
+    "/tradeIns/{tradeInId}": {
+      "schema": { "$ref": "#/entities/TradeInRecord" },
+      "description": "Trade-in vehicle valuations tracking model, spec, year, platform, offer price, and profit."
+    }
+  }
+}

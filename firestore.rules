@@ -1,0 +1,515 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidCarModelName(val) {
+      return val is string && val.size() >= 1 && val.size() <= 50;
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'jasonlim5197@gmail.com';
+    }
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerified() && userDocExists() && getUserRole() == 'Admin');
+    }
+    function isManager() {
+      return isAdmin() || (isVerified() && userDocExists() && getUserRole() == 'Manager');
+    }
+    function isBoundedUidList(arr) {
+      return arr is list && arr.size() <= 20 && (arr.size() == 0 || arr[0] is string);
+    }
+    function isVisibleDoc(data) {
+      return isBootstrappedAdmin()
+        || data.ownerId == request.auth.uid
+        || data.assignedAdvisorId == request.auth.uid
+        || (data.visibleToUids is list && request.auth.uid in data.visibleToUids);
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'branch', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('branch' in data) || (data.branch is string && data.branch.size() <= 100))
+        && data.role in ['Admin', 'Manager', 'Sales Advisor']
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeamMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'branch', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('branch' in data) || (data.branch is string && data.branch.size() <= 100))
+        && data.role in ['Admin', 'Manager', 'Sales Advisor']
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalesReport(data) {
+      return data.keys().hasAll(['orderRef', 'year', 'month', 'model', 'stage', 'quantity', 'assignedAdvisorId', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderRef', 'year', 'month', 'model', 'stage', 'quantity', 'customerName', 'advisorName', 'assignedAdvisorId', 'ownerId', 'visibleToUids', 'remarks', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.orderRef is string && data.orderRef.size() >= 2 && data.orderRef.size() <= 64 && data.orderRef.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.year is int && data.year >= 2020 && data.year <= 2100
+        && data.month is int && data.month >= 1 && data.month <= 12
+        && isValidCarModelName(data.model)
+        && data.stage in ['Booking', 'Pending', 'Request', 'Register', 'Delivered']
+        && data.quantity is int && data.quantity >= 1 && data.quantity <= 100
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 120))
+        && (!('advisorName' in data) || (data.advisorName is string && data.advisorName.size() <= 100))
+        && isValidId(data.assignedAdvisorId)
+        && isValidId(data.ownerId)
+        && isBoundedUidList(data.visibleToUids)
+        && (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 500))
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVipCustomer(data) {
+      return data.keys().hasAll(['customerName', 'phoneNumber', 'carModel', 'carPlateNumber', 'insuranceExpiryDate', 'roadTaxExpiryDate', 'assignedAdvisorId', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['customerName', 'phoneNumber', 'email', 'registrationDate', 'carModel', 'carPlateNumber', 'insuranceExpiryDate', 'roadTaxExpiryDate', 'remarks', 'driveFiles', 'calendarSyncedAt', 'assignedAdvisorId', 'assignedAdvisorName', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.phoneNumber is string && data.phoneNumber.size() >= 5 && data.phoneNumber.size() <= 30
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('registrationDate' in data) || (data.registrationDate is string && data.registrationDate.size() <= 20))
+        && isValidCarModelName(data.carModel)
+        && data.carPlateNumber is string && data.carPlateNumber.size() >= 2 && data.carPlateNumber.size() <= 20
+        && data.insuranceExpiryDate is string && data.insuranceExpiryDate.size() >= 8 && data.insuranceExpiryDate.size() <= 20
+        && data.roadTaxExpiryDate is string && data.roadTaxExpiryDate.size() >= 8 && data.roadTaxExpiryDate.size() <= 20
+        && (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000))
+        && (!('driveFiles' in data) || (data.driveFiles is list && data.driveFiles.size() <= 10 && (data.driveFiles.size() == 0 || data.driveFiles[0] is map)))
+        && (!('calendarSyncedAt' in data) || (data.calendarSyncedAt is string && data.calendarSyncedAt.size() <= 40))
+        && isValidId(data.assignedAdvisorId)
+        && (!('assignedAdvisorName' in data) || (data.assignedAdvisorName is string && data.assignedAdvisorName.size() <= 100))
+        && isValidId(data.ownerId)
+        && isBoundedUidList(data.visibleToUids)
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll(['customerName', 'phone', 'leadSource', 'modelInterest', 'testDrive', 'leadStatus', 'assignedAdvisorId', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['customerName', 'phone', 'leadSource', 'modelInterest', 'tradeIn', 'testDrive', 'occupation', 'location', 'expectedPurchaseDate', 'competitor', 'nextFollowUpDate', 'leadStatus', 'remarks', 'followUpHistory', 'convertedBookingId', 'assignedAdvisorId', 'assignedAdvisorName', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30
+        && data.leadSource in ['Walk In', 'Social Media', 'Roadshow', 'Referral']
+        && isValidCarModelName(data.modelInterest)
+        && (!('tradeIn' in data) || data.tradeIn is map)
+        && data.testDrive in ['Yes', 'No']
+        && (!('occupation' in data) || (data.occupation is string && data.occupation.size() <= 100))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 150))
+        && (!('expectedPurchaseDate' in data) || (data.expectedPurchaseDate is string && data.expectedPurchaseDate.size() <= 20))
+        && (!('competitor' in data) || (data.competitor is string && data.competitor.size() <= 100))
+        && (!('nextFollowUpDate' in data) || (data.nextFollowUpDate is string && data.nextFollowUpDate.size() <= 20))
+        && data.leadStatus in ['Cold', 'Warm', 'Hot']
+        && (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000))
+        && (!('followUpHistory' in data) || (data.followUpHistory is list && data.followUpHistory.size() <= 30 && (data.followUpHistory.size() == 0 || data.followUpHistory[0] is map)))
+        && (!('convertedBookingId' in data) || (data.convertedBookingId is string && data.convertedBookingId.size() <= 128))
+        && isValidId(data.assignedAdvisorId)
+        && (!('assignedAdvisorName' in data) || (data.assignedAdvisorName is string && data.assignedAdvisorName.size() <= 100))
+        && isValidId(data.ownerId)
+        && isBoundedUidList(data.visibleToUids)
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll(['customerName', 'carModel', 'currentStage', 'assignedAdvisorId', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['leadId', 'customerName', 'phone', 'carModel', 'carNumber', 'tradeIn', 'pendingDocuments', 'requestStock', 'louDate', 'allocation', 'preDelivery', 'delivery', 'nextFollowUpDate', 'currentStage', 'advisorNotifiedAt', 'convertedVipId', 'assignedAdvisorId', 'assignedAdvisorName', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && (!('leadId' in data) || (data.leadId is string && data.leadId.size() <= 128))
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && isValidCarModelName(data.carModel)
+        && (!('carNumber' in data) || (data.carNumber is string && data.carNumber.size() <= 30))
+        && (!('tradeIn' in data) || (data.tradeIn is string && data.tradeIn.size() <= 250))
+        && (!('pendingDocuments' in data) || data.pendingDocuments is map)
+        && (!('requestStock' in data) || data.requestStock is map)
+        && (!('louDate' in data) || data.louDate is map)
+        && (!('allocation' in data) || data.allocation is map)
+        && (!('preDelivery' in data) || data.preDelivery is map)
+        && (!('delivery' in data) || data.delivery is map)
+        && (!('nextFollowUpDate' in data) || (data.nextFollowUpDate is string && data.nextFollowUpDate.size() <= 20))
+        && data.currentStage in ['Pending Documents', 'Request Stock', 'LOU Date', 'Allocation', 'Pre-Delivery', 'Delivered']
+        && (!('advisorNotifiedAt' in data) || (data.advisorNotifiedAt is string && data.advisorNotifiedAt.size() <= 40))
+        && (!('convertedVipId' in data) || (data.convertedVipId is string && data.convertedVipId.size() <= 128))
+        && isValidId(data.assignedAdvisorId)
+        && (!('assignedAdvisorName' in data) || (data.assignedAdvisorName is string && data.assignedAdvisorName.size() <= 100))
+        && isValidId(data.ownerId)
+        && isBoundedUidList(data.visibleToUids)
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['title', 'category', 'dateTime', 'assignedPersonId', 'status', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'category', 'dateTime', 'customerContact', 'location', 'assignedPersonId', 'assignedPersonName', 'reminderMinutes', 'status', 'remarks', 'googleCalendarEventId', 'googleCalendarHtmlLink', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category in ['Test Drive Appointment', 'Roadshow', 'Video Shooting', 'Video Upload Date']
+        && data.dateTime is string && data.dateTime.size() >= 8 && data.dateTime.size() <= 40
+        && (!('customerContact' in data) || (data.customerContact is string && data.customerContact.size() <= 150))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 200))
+        && isValidId(data.assignedPersonId)
+        && (!('assignedPersonName' in data) || (data.assignedPersonName is string && data.assignedPersonName.size() <= 100))
+        && (!('reminderMinutes' in data) || (data.reminderMinutes is int && data.reminderMinutes >= 0 && data.reminderMinutes <= 43200))
+        && data.status in ['Pending', 'In Progress', 'Completed']
+        && (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000))
+        && (!('googleCalendarEventId' in data) || (data.googleCalendarEventId is string && data.googleCalendarEventId.size() <= 200))
+        && (!('googleCalendarHtmlLink' in data) || (data.googleCalendarHtmlLink is string && data.googleCalendarHtmlLink.size() <= 500))
+        && isValidId(data.ownerId)
+        && isBoundedUidList(data.visibleToUids)
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReminder(data) {
+      return data.keys().hasAll(['type', 'targetId', 'targetCollection', 'title', 'dueDate', 'status', 'assignedAdvisorId', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['type', 'targetId', 'targetCollection', 'title', 'customerName', 'carPlateNumber', 'dueDate', 'daysBefore', 'status', 'googleCalendarEventId', 'googleCalendarHtmlLink', 'assignedAdvisorId', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.type in ['Insurance 30d', 'Insurance 14d', 'Insurance 7d', 'Road Tax', 'Lead Follow Up', 'Booking Follow Up', 'Task']
+        && isValidId(data.targetId)
+        && data.targetCollection in ['vipCustomers', 'leads', 'bookings', 'tasks']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 120))
+        && (!('carPlateNumber' in data) || (data.carPlateNumber is string && data.carPlateNumber.size() <= 20))
+        && data.dueDate is string && data.dueDate.size() >= 8 && data.dueDate.size() <= 40
+        && (!('daysBefore' in data) || (data.daysBefore is int && data.daysBefore >= 0 && data.daysBefore <= 365))
+        && data.status in ['Pending', 'Notified', 'Completed']
+        && (!('googleCalendarEventId' in data) || (data.googleCalendarEventId is string && data.googleCalendarEventId.size() <= 200))
+        && (!('googleCalendarHtmlLink' in data) || (data.googleCalendarHtmlLink is string && data.googleCalendarHtmlLink.size() <= 500))
+        && isValidId(data.assignedAdvisorId)
+        && isValidId(data.ownerId)
+        && isBoundedUidList(data.visibleToUids)
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCarModel(data) {
+      return data.keys().hasAll(['name', 'slug', 'isActive', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'slug', 'isActive', 'ownerId', 'createdAt', 'updatedAt'])
+        && isValidCarModelName(data.name)
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 64 && data.slug.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.isActive is bool
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradeIn(data) {
+      return data.keys().hasAll(['model', 'spec', 'year', 'platform', 'offerPrice', 'profit', 'assignedAdvisorId', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['model', 'spec', 'year', 'platform', 'offerPrice', 'profit', 'assignedAdvisorId', 'assignedAdvisorName', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 80
+        && data.spec is string && data.spec.size() >= 1 && data.spec.size() <= 120
+        && data.year is string && data.year.size() >= 2 && data.year.size() <= 10
+        && data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 80
+        && (data.offerPrice is int || data.offerPrice is float) && data.offerPrice >= 0 && data.offerPrice <= 10000000
+        && (data.profit is int || data.profit is float) && data.profit >= -10000000 && data.profit <= 10000000
+        && isValidId(data.assignedAdvisorId)
+        && (!('assignedAdvisorName' in data) || (data.assignedAdvisorName is string && data.assignedAdvisorName.size() <= 100))
+        && isValidId(data.ownerId)
+        && isBoundedUidList(data.visibleToUids)
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Match Rules ---
+
+    // 1. users (PII-isolated private profile)
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isVerified() && (isBootstrappedAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isVerified() && isValidId(userId) && isValidUserProfile(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'Sales Advisor' || isBootstrappedAdmin());
+      allow update: if isVerified() && isValidId(userId) && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'isActive', 'branch', 'displayName', 'phone', 'updatedAt']))
+          || (request.auth.uid == userId
+              && incoming().role == existing().role
+              && incoming().isActive == existing().isActive
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'branch', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. teamDirectory (Non-PII staff roster for dropdowns & role badges)
+    match /teamDirectory/{userId} {
+      allow get: if isVerified() && isValidId(userId);
+      allow list: if isVerified() && resource.data.isActive is bool;
+      allow create: if isVerified() && isValidId(userId) && isValidTeamMember(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'Sales Advisor' || isBootstrappedAdmin());
+      allow update: if isVerified() && isValidId(userId) && isValidTeamMember(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'isActive', 'branch', 'displayName', 'updatedAt']))
+          || (request.auth.uid == userId
+              && incoming().role == existing().role
+              && incoming().isActive == existing().isActive
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'branch', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 3. salesReports
+    match /salesReports/{reportId} {
+      allow get: if isVerified() && isValidId(reportId) && (isManager() || isVisibleDoc(existing()));
+      allow list: if isVerified() && isVisibleDoc(resource.data);
+      allow create: if isVerified() && isValidId(reportId) && isValidSalesReport(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(reportId) && isValidSalesReport(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'quantity', 'remarks', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['orderRef', 'year', 'month', 'model', 'stage', 'quantity', 'customerName', 'advisorName', 'assignedAdvisorId', 'visibleToUids', 'remarks', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(reportId) && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    // 4. vipCustomers
+    match /vipCustomers/{customerId} {
+      allow get: if isVerified() && isValidId(customerId) && (isManager() || isVisibleDoc(existing()));
+      allow list: if isVerified() && isVisibleDoc(resource.data);
+      allow create: if isVerified() && isValidId(customerId) && isValidVipCustomer(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(customerId) && isValidVipCustomer(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['driveFiles', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['calendarSyncedAt', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'phoneNumber', 'email', 'registrationDate', 'carModel', 'carPlateNumber', 'insuranceExpiryDate', 'roadTaxExpiryDate', 'remarks', 'assignedAdvisorId', 'assignedAdvisorName', 'visibleToUids', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(customerId) && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    // 5. leads
+    match /leads/{leadId} {
+      allow get: if isVerified() && isValidId(leadId) && (isManager() || isVisibleDoc(existing()));
+      allow list: if isVerified() && isVisibleDoc(resource.data);
+      allow create: if isVerified() && isValidId(leadId) && isValidLead(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(leadId) && isValidLead(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['followUpHistory', 'nextFollowUpDate', 'leadStatus', 'remarks', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['convertedBookingId', 'leadStatus', 'updatedAt'])
+                  && (!('convertedBookingId' in existing()) || existing().convertedBookingId == '')
+                  && existsAfter(/databases/$(database)/documents/bookings/$(incoming().convertedBookingId)))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'phone', 'leadSource', 'modelInterest', 'tradeIn', 'testDrive', 'occupation', 'location', 'expectedPurchaseDate', 'competitor', 'nextFollowUpDate', 'leadStatus', 'remarks', 'assignedAdvisorId', 'assignedAdvisorName', 'visibleToUids', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(leadId) && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    // 6. bookings
+    match /bookings/{bookingId} {
+      allow get: if isVerified() && isValidId(bookingId) && (isManager() || isVisibleDoc(existing()));
+      allow list: if isVerified() && isVisibleDoc(resource.data);
+      allow create: if isVerified() && isValidId(bookingId) && isValidBooking(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(bookingId) && isValidBooking(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['convertedVipId', 'updatedAt'])
+            && (!('convertedVipId' in existing()) || existing().convertedVipId == '')
+            && incoming().convertedVipId is string && incoming().convertedVipId.size() >= 1
+            && existsAfter(/databases/$(database)/documents/vipCustomers/$(incoming().convertedVipId))
+          )
+          || (
+            existing().currentStage != 'Delivered'
+            && (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['pendingDocuments', 'requestStock', 'louDate', 'allocation', 'preDelivery', 'delivery', 'currentStage', 'nextFollowUpDate', 'carNumber', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['advisorNotifiedAt', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'phone', 'carModel', 'carNumber', 'tradeIn', 'nextFollowUpDate', 'assignedAdvisorId', 'assignedAdvisorName', 'visibleToUids', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(bookingId) && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    // 7. tasks
+    match /tasks/{taskId} {
+      allow get: if isVerified() && isValidId(taskId)
+        && (isManager() || isBootstrappedAdmin() || existing().ownerId == request.auth.uid || existing().assignedPersonId == request.auth.uid || (existing().visibleToUids is list && request.auth.uid in existing().visibleToUids));
+      allow list: if isVerified()
+        && (isBootstrappedAdmin() || resource.data.ownerId == request.auth.uid || resource.data.assignedPersonId == request.auth.uid || (resource.data.visibleToUids is list && request.auth.uid in resource.data.visibleToUids));
+      allow create: if isVerified() && isValidId(taskId) && isValidTask(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(taskId) && isValidTask(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().status != 'Completed'
+            && (isManager() || existing().ownerId == request.auth.uid || existing().assignedPersonId == request.auth.uid)
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remarks', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['googleCalendarEventId', 'googleCalendarHtmlLink', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'dateTime', 'customerContact', 'location', 'assignedPersonId', 'assignedPersonName', 'reminderMinutes', 'status', 'remarks', 'visibleToUids', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(taskId) && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    // 8. reminders
+    match /reminders/{reminderId} {
+      allow get: if isVerified() && isValidId(reminderId) && (isManager() || isVisibleDoc(existing()));
+      allow list: if isVerified() && isVisibleDoc(resource.data);
+      allow create: if isVerified() && isValidId(reminderId) && isValidReminder(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(reminderId) && isValidReminder(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().status != 'Completed'
+            && (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['googleCalendarEventId', 'googleCalendarHtmlLink', 'status', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'customerName', 'carPlateNumber', 'dueDate', 'daysBefore', 'googleCalendarEventId', 'googleCalendarHtmlLink', 'status', 'assignedAdvisorId', 'visibleToUids', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(reminderId) && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    // 9. carModels (Dealership vehicle catalog, non-PII)
+    match /carModels/{modelId} {
+      allow get: if isVerified() && isValidId(modelId);
+      allow list: if isVerified() && resource.data.isActive is bool;
+      allow create: if isVerified() && isValidId(modelId) && isValidCarModel(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().isActive == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(modelId) && isValidCarModel(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            (isManager() || existing().ownerId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'isActive', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(modelId) && (isAdmin() || isManager() || existing().ownerId == request.auth.uid);
+    }
+
+    // 10. tradeIns
+    match /tradeIns/{tradeInId} {
+      allow get: if isVerified() && isValidId(tradeInId) && (isManager() || isVisibleDoc(existing()));
+      allow list: if isVerified() && isVisibleDoc(resource.data);
+      allow create: if isVerified() && isValidId(tradeInId) && isValidTradeIn(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(tradeInId) && isValidTradeIn(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['model', 'spec', 'year', 'platform', 'offerPrice', 'profit', 'assignedAdvisorId', 'assignedAdvisorName', 'visibleToUids', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(tradeInId) && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+  }
+}
