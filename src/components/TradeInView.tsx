@@ -34,7 +34,7 @@ function formatRm(value: number): string {
 }
 
 export const TradeInView: React.FC = () => {
-  const { user, profile, isAdmin } = useAuth();
+  const { user, profile, isAdmin, isManager } = useAuth();
   const { filteredTradeIns, buildVisibleUids } = useSalesData();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -49,6 +49,7 @@ export const TradeInView: React.FC = () => {
   const [offerPrice, setOfferPrice] = useState('');
   const [profit, setProfit] = useState('');
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<TradeInRecord | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
@@ -114,6 +115,7 @@ export const TradeInView: React.FC = () => {
     setPlatform('');
     setOfferPrice('');
     setProfit('');
+    setModalError(null);
     setFeedback(null);
     setShowModal(true);
   };
@@ -126,6 +128,7 @@ export const TradeInView: React.FC = () => {
     setPlatform(record.platform);
     setOfferPrice(String(record.offerPrice));
     setProfit(String(record.profit));
+    setModalError(null);
     setFeedback(null);
     setShowModal(true);
   };
@@ -138,15 +141,15 @@ export const TradeInView: React.FC = () => {
     const cleanSpec = spec.trim().slice(0, 120);
     const cleanYear = year.trim().slice(0, 10);
     const cleanPlatform = platform.trim().slice(0, 80);
-    const parsedOffer = Number(offerPrice);
-    const parsedProfit = Number(profit);
+    const parsedOffer = offerPrice.trim() === '' ? Number.NaN : Number(offerPrice);
+    const parsedProfit = profit.trim() === '' ? Number.NaN : Number(profit);
 
     if (!cleanModel || !cleanSpec || cleanYear.length < 2 || !cleanPlatform) {
-      setFeedback({ type: 'err', text: 'Complete all required fields.' });
+      setModalError('Complete all required fields (Year must be at least 2 characters).');
       return;
     }
     if (!Number.isFinite(parsedOffer) || parsedOffer < 0 || parsedOffer > 10000000) {
-      setFeedback({ type: 'err', text: 'Enter a valid Offer Price.' });
+      setModalError('Enter a valid Offer Price (0 or higher).');
       return;
     }
     if (
@@ -154,11 +157,12 @@ export const TradeInView: React.FC = () => {
       parsedProfit < -10000000 ||
       parsedProfit > 10000000
     ) {
-      setFeedback({ type: 'err', text: 'Enter a valid Profit amount.' });
+      setModalError('Enter a valid Profit amount.');
       return;
     }
 
     setSaving(true);
+    setModalError(null);
     setFeedback(null);
     const advisorId = editingRecord?.assignedAdvisorId || user.uid;
     const advisorName = (
@@ -352,14 +356,19 @@ export const TradeInView: React.FC = () => {
                   </td>
                   <td className="py-3.5 px-5 text-right">
                     <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(item)}
-                        className="p-1.5 text-slate-400 hover:text-[#0A1428] hover:bg-slate-100 rounded-lg"
-                        title="Edit"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
+                      {(isAdmin ||
+                        isManager ||
+                        item.ownerId === user?.uid ||
+                        item.assignedAdvisorId === user?.uid) && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(item)}
+                          className="p-1.5 text-slate-400 hover:text-[#0A1428] hover:bg-slate-100 rounded-lg"
+                          title="Edit"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                      )}
                       {(isAdmin || item.ownerId === user?.uid) && (
                         <button
                           type="button"
@@ -416,6 +425,12 @@ export const TradeInView: React.FC = () => {
             </div>
 
             <form onSubmit={handleSave} className="p-6 space-y-4">
+              {modalError && (
+                <div className="px-3.5 py-2.5 rounded-xl text-xs bg-red-50 text-red-700 border border-red-200 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">

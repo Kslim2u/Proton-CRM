@@ -6,6 +6,7 @@ import {
   Users,
   ClipboardCheck,
   CalendarCheck2,
+  ArrowLeftRight,
   LogOut,
   Database,
   Trash2,
@@ -20,7 +21,7 @@ import { auth } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useSalesData } from '../context/SalesDataContext';
 import { seedDemoData, clearDemoData } from '../lib/demoSeed';
-import { BOOTSTRAPPED_ADMIN_EMAIL, DataScopeFilter, MenuId } from '../types';
+import { BOOTSTRAPPED_ADMIN_EMAIL, MenuId } from '../types';
 import { TeamManagementModal } from './TeamManagementModal';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -41,6 +42,7 @@ const NAV_ITEMS: {
   { id: 'leads', label: 'Leads', shortLabel: 'Leads', icon: Users },
   { id: 'bookings', label: 'Bookings', shortLabel: 'Bookings', icon: ClipboardCheck },
   { id: 'vip-customers', label: 'VIPs', shortLabel: 'VIPs', icon: ShieldCheck },
+  { id: 'trade-in', label: 'Trade In', shortLabel: 'Trade In', icon: ArrowLeftRight },
   { id: 'todo', label: 'To Do', shortLabel: 'To Do', icon: CalendarCheck2 },
 ];
 
@@ -59,7 +61,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     isManager,
     logout,
   } = useAuth();
-  const { dataScope, setDataScope, buildVisibleUids } = useSalesData();
+  const { buildVisibleUids } = useSalesData();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [teamModalOpen, setTeamModalOpen] = useState(false);
@@ -281,17 +283,6 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <select
-              value={dataScope}
-              onChange={(e) => setDataScope(e.target.value as DataScopeFilter)}
-              aria-label="Data scope"
-              className="text-xs font-medium bg-white/10 lg:bg-[#EEF2F7] border border-white/15 lg:border-slate-300/80 rounded-lg px-2.5 py-1.5 text-white lg:text-slate-800 hover:border-white/30 lg:hover:border-slate-400"
-            >
-              <option value="all" className="text-slate-900">All Data</option>
-              <option value="actual" className="text-slate-900">Actual</option>
-              <option value="demo" className="text-slate-900">Demo</option>
-            </select>
-
             {googleConnected ? (
               <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300 lg:text-emerald-700 bg-emerald-500/15 lg:bg-emerald-50 px-2.5 py-1 rounded-lg">
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -346,7 +337,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-300/80 shadow-[0_-4px_18px_-6px_rgba(10,20,40,0.12)] grid grid-cols-6 h-14">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-300/80 shadow-[0_-4px_18px_-6px_rgba(10,20,40,0.12)] grid grid-cols-7 h-14">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeMenu === item.id;
@@ -359,9 +350,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                 active ? 'text-[#C8102E] font-semibold bg-[#F4F6FA]' : 'text-slate-500 font-medium'
               }`}
             >
-              {active && <span className="absolute top-0 inset-x-3 h-0.5 bg-[#C8102E] rounded-b" />}
+              {active && <span className="absolute top-0 inset-x-2 h-0.5 bg-[#C8102E] rounded-b" />}
               <Icon className="w-4 h-4" />
-              <span className="truncate max-w-full px-1">{item.shortLabel}</span>
+              <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
             </button>
           );
         })}
@@ -416,84 +407,47 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  handleSeedDemo();
+                  onSelectMenu('account-profile');
                   setMobileMenuOpen(false);
                 }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-slate-300 hover:bg-white/10 rounded-lg"
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${
+                  activeMenu === 'account-profile'
+                    ? 'bg-white/[0.12] text-white shadow-[inset_3px_0_0_#C8102E]'
+                    : 'hover:bg-white/[0.06] text-slate-200'
+                }`}
               >
-                <Database className="w-4 h-4" />
-                Load Demo
+                {accountPhotoUrl && !avatarError ? (
+                  <img
+                    src={accountPhotoUrl}
+                    alt={accountDisplayName}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarError(true)}
+                    className="w-8 h-8 rounded-lg object-cover shrink-0 bg-white/10"
+                  />
+                ) : (
+                  <div className="w-8 h-8 rounded-lg bg-white/15 text-white font-display font-semibold text-xs flex items-center justify-center shrink-0">
+                    {avatarInitial}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-white truncate">
+                    {accountDisplayName}
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    {accountEmail || 'No email'}
+                  </div>
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               </button>
+
               <button
                 type="button"
-                onClick={() => {
-                  setConfirmClearDemo(true);
-                  setMobileMenuOpen(false);
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-slate-300 hover:bg-white/10 rounded-lg"
+                onClick={logout}
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-red-300 hover:bg-white/10 rounded-lg"
               >
-                <Trash2 className="w-4 h-4" />
-                Clear Demo
+                <LogOut className="w-4 h-4" />
+                Sign Out
               </button>
-              {(isAdmin || isManager) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTeamModalOpen(true);
-                    setMobileMenuOpen(false);
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-slate-300 hover:bg-white/10 rounded-lg"
-                >
-                  <UserCog className="w-4 h-4" />
-                  Team
-                </button>
-              )}
-              <div className="pt-2 mt-2 border-t border-white/10 space-y-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectMenu('account-profile');
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${
-                    activeMenu === 'account-profile'
-                      ? 'bg-white/[0.12] text-white shadow-[inset_3px_0_0_#C8102E]'
-                      : 'hover:bg-white/[0.06] text-slate-200'
-                  }`}
-                >
-                  {accountPhotoUrl && !avatarError ? (
-                    <img
-                      src={accountPhotoUrl}
-                      alt={accountDisplayName}
-                      referrerPolicy="no-referrer"
-                      onError={() => setAvatarError(true)}
-                      className="w-8 h-8 rounded-lg object-cover shrink-0 bg-white/10"
-                    />
-                  ) : (
-                    <div className="w-8 h-8 rounded-lg bg-white/15 text-white font-display font-semibold text-xs flex items-center justify-center shrink-0">
-                      {avatarInitial}
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold text-white truncate">
-                      {accountDisplayName}
-                    </div>
-                    <div className="text-[11px] text-slate-400 truncate">
-                      {accountEmail || 'No email'}
-                    </div>
-                  </div>
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={logout}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-red-300 hover:bg-white/10 rounded-lg"
-                >
-                  <LogOut className="w-4 h-4" />
-                  Sign Out
-                </button>
-              </div>
             </div>
           </div>
         </div>
