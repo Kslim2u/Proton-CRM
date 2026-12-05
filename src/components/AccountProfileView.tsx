@@ -35,6 +35,7 @@ export const AccountProfileView: React.FC = () => {
     profile,
     googleConnected,
     googleConnecting,
+    googleAccountEmail,
     connectGoogleWorkspace,
     updateAccountProfile,
     logout,
@@ -110,11 +111,18 @@ export const AccountProfileView: React.FC = () => {
     }
   };
 
-  const handleConnectGoogle = async () => {
+  const handleConnectGoogle = async (forceAccountSelect = false) => {
     setFeedback(null);
     try {
-      await connectGoogleWorkspace();
-      setFeedback({ type: 'ok', text: 'Google Drive & Calendar connected.' });
+      const connectedEmail = await connectGoogleWorkspace(
+        forceAccountSelect ? { forceAccountSelect: true } : undefined
+      );
+      setFeedback({
+        type: 'ok',
+        text: connectedEmail
+          ? `Connected to ${connectedEmail} (Google Drive & Calendar).`
+          : 'Google Drive & Calendar connected.',
+      });
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -362,21 +370,31 @@ export const AccountProfileView: React.FC = () => {
           </div>
           <p className="text-xs text-slate-500">
             {googleConnected
-              ? 'Connected for this session. Document uploads and follow-up calendar sync are active.'
-              : 'Connect your Google account to sync VIP documents and follow-up reminders.'}
+              ? `Connected to ${googleAccountEmail || email || 'your Google account'}. Document uploads and follow-up calendar sync are active.`
+              : `Automatically connects to ${email || 'your Google email'} to sync VIP documents and follow-up reminders.`}
           </p>
         </div>
 
         {googleConnected ? (
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 whitespace-nowrap shrink-0">
-            <CheckCircle2 className="w-4 h-4" />
-            Google Synced
-          </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 whitespace-nowrap">
+              <CheckCircle2 className="w-4 h-4" />
+              Google Synced
+            </span>
+            <button
+              type="button"
+              disabled={googleConnecting}
+              onClick={() => handleConnectGoogle(true)}
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+            >
+              {googleConnecting ? 'Connecting...' : 'Switch Google'}
+            </button>
+          </div>
         ) : (
           <button
             type="button"
             disabled={googleConnecting}
-            onClick={handleConnectGoogle}
+            onClick={() => handleConnectGoogle(false)}
             className="px-4 py-2 text-xs font-semibold text-white bg-[#0A1428] hover:bg-[#132444] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shrink-0"
           >
             {googleConnecting ? 'Connecting...' : 'Connect Google'}

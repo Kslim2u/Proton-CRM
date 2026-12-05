@@ -4,6 +4,7 @@ import {
   CalendarPlus,
   CheckCircle2,
   ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSalesData } from '../context/SalesDataContext';
@@ -23,9 +24,11 @@ interface DashboardViewProps {
 }
 
 function daysUntil(dateStr: string): number {
+  if (!dateStr) return Number.POSITIVE_INFINITY;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const target = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(target.getTime())) return Number.POSITIVE_INFINITY;
   return Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 }
 
@@ -45,7 +48,7 @@ interface UpcomingFollowUpItem {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
-  const { user, googleConnected, connectGoogleWorkspace } = useAuth();
+  const { user, authError, googleConnected, connectGoogleWorkspace } = useAuth();
   const {
     filteredSalesReports,
     filteredVipCustomers,
@@ -53,11 +56,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
     filteredBookings,
     filteredReminders,
     buildVisibleUids,
-    loadingData,
+    dashboardLoading,
+    dataError,
+    refreshData,
   } = useSalesData();
 
-  const [selectedYear, setSelectedYear] = useState(2026);
-  const [selectedMonth, setSelectedMonth] = useState(12);
+  const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date().getMonth() + 1);
   const [busyFollowUpKey, setBusyFollowUpKey] = useState<string | null>(null);
   const [followUpFeedback, setFollowUpFeedback] = useState<{
     type: 'ok' | 'err';
@@ -69,18 +74,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
   } | null>(null);
   const [busyConfirm, setBusyConfirm] = useState(false);
 
+  const yearOptions = useMemo(() => {
+    const years = new Set([2024, 2025, 2026, 2027, selectedYear]);
+    return Array.from(years).sort((a, b) => a - b);
+  }, [selectedYear]);
+
   const monthlyEntries = useMemo(() => {
     const map = new Map<string, (typeof filteredSalesReports)[number]>();
     for (const item of filteredSalesReports) {
       if (item.year === selectedYear && item.month === selectedMonth) {
-        map.set(item.orderRef, item);
+        map.set((item.orderRef || item.id).toUpperCase(), item);
       }
     }
     return Array.from(map.values());
   }, [filteredSalesReports, selectedYear, selectedMonth]);
 
   const totalMonthlySales = useMemo(
-    () => monthlyEntries.reduce((sum, e) => sum + e.quantity, 0),
+    () => monthlyEntries.reduce((sum, e) => sum + (Number(e.quantity) || 0), 0),
     [monthlyEntries]
   );
 
@@ -88,7 +98,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
     () =>
       monthlyEntries
         .filter((e) => e.stage === 'Delivered')
-        .reduce((sum, e) => sum + e.quantity, 0),
+        .reduce((sum, e) => sum + (Number(e.quantity) || 0), 0),
     [monthlyEntries]
   );
 
@@ -97,7 +107,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
       filteredBookings.filter((b) => b.currentStage !== 'Delivered').length +
       monthlyEntries
         .filter((e) => e.stage === 'Pending' || e.stage === 'Request')
-        .reduce((sum, e) => sum + e.quantity, 0),
+        .reduce((sum, e) => sum + (Number(e.quantity) || 0), 0),
     [filteredBookings, monthlyEntries]
   );
 
@@ -105,9 +115,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
     const bookingDelivered = filteredBookings.filter(
       (b) => b.currentStage === 'Delivered'
     ).length;
-    const reportDelivered = filteredSalesReports
-      .filter((r) => r.year === selectedYear && r.stage === 'Delivered')
-      .reduce((s, r) => s + r.quantity, 0);
+    const dedupYearly = new Map<string, (typeof filteredSalesReports)[number]>();
+    for (const item of filteredSalesReports) {
+      if (item.year === selectedYear) {
+        dedupYearly.set(`${item.month}_${(item.orderRef || item.id).toUpperCase()}`, item);
+      }
+    }
+    const reportDelivered = Array.from(dedupYearly.values())
+      .filter((r) => r.stage === 'Delivered')
+      .reduce((s, r) => s + (Number(r.quantity) || 0), 0);
     return Math.max(bookingDelivered, reportDelivered);
   }, [filteredBookings, filteredSalesReports, selectedYear]);
 
@@ -329,7 +345,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
             aria-label="Reporting year"
             className="text-xs font-medium bg-white border border-slate-200/90 rounded-xl px-3 py-2 text-slate-800 font-mono tabular-nums shadow-2xs focus:border-[#0A1428]"
           >
-            {[2024, 2025, 2026, 2027].map((y) => (
+            {yearOptions.map((y) => (
               <option key={y} value={y}>
                 {y}
               </option>
@@ -338,8 +354,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
         </div>
       </div>
 
+      {(dataError || authError) && (
+        <div className="px-4 py-3 rounded-xl text-xs bg-red-50/90 text-red-700 border border-red-200/80 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{dataError || authError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={refreshData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg transition-colors shrink-0 whitespace-nowrap"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Layered KPI Grid (7 Core Metrics) */}
-      {loadingData ? (
+      {dashboardLoading ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {Array.from({ length: 7 }).map((_, i) => (
             <div key={i} className="h-28 surface-card rounded-2xl p-5 animate-pulse">

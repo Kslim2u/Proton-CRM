@@ -56,6 +56,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     profile,
     googleConnected,
     googleConnecting,
+    googleAccountEmail,
     connectGoogleWorkspace,
     isAdmin,
     isManager,
@@ -128,11 +129,18 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
   };
 
-  const handleConnectGoogle = async () => {
+  const handleConnectGoogle = async (forceAccountSelect = false) => {
     setToast(null);
     try {
-      await connectGoogleWorkspace();
-      setToast({ type: 'ok', text: 'Google Drive & Calendar connected.' });
+      const connectedEmail = await connectGoogleWorkspace(
+        forceAccountSelect ? { forceAccountSelect: true } : undefined
+      );
+      setToast({
+        type: 'ok',
+        text: connectedEmail
+          ? `Connected to ${connectedEmail} (Google Drive & Calendar).`
+          : 'Google Drive & Calendar connected.',
+      });
       setTimeout(() => setToast(null), 4000);
     } catch (err) {
       setToast({
@@ -284,15 +292,24 @@ export const AppShell: React.FC<AppShellProps> = ({
 
           <div className="flex items-center gap-2.5 shrink-0">
             {googleConnected ? (
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300 lg:text-emerald-700 bg-emerald-500/15 lg:bg-emerald-50 px-2.5 py-1 rounded-lg">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Google Synced
+              <span
+                title={
+                  googleAccountEmail
+                    ? `Connected Google email: ${googleAccountEmail}`
+                    : 'Google Synced'
+                }
+                className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300 lg:text-emerald-700 bg-emerald-500/15 lg:bg-emerald-50 px-2.5 py-1 rounded-lg max-w-[240px]"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {googleAccountEmail || 'Google Synced'}
+                </span>
               </span>
             ) : (
               <button
                 type="button"
                 disabled={googleConnecting}
-                onClick={handleConnectGoogle}
+                onClick={() => handleConnectGoogle(false)}
                 className="px-3 py-1.5 text-xs font-semibold text-white bg-gradient-to-r from-[#C8102E] to-[#B00D28] lg:from-[#0A1428] lg:to-[#142649] hover:brightness-110 disabled:opacity-60 rounded-lg shadow-xs transition-all whitespace-nowrap"
               >
                 {googleConnecting ? 'Connecting...' : 'Connect Google'}
@@ -303,7 +320,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {toast && (
           <div
-            className={`mx-4 sm:mx-8 mt-4 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between shadow-md ${
+            className={`mx-4 sm:mx-8 mt-4 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between gap-3 shadow-md ${
               toast.type === 'err'
                 ? 'bg-red-50 text-red-700 border border-red-200'
                 : 'bg-[#0A1428] text-white'
@@ -317,17 +334,29 @@ export const AppShell: React.FC<AppShellProps> = ({
               )}
               <span>{toast.text}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              className={
-                toast.type === 'err'
-                  ? 'text-red-500 hover:text-red-700 ml-4'
-                  : 'text-slate-400 hover:text-white ml-4'
-              }
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {toast.type === 'err' && !googleConnected && (
+                <button
+                  type="button"
+                  disabled={googleConnecting}
+                  onClick={() => handleConnectGoogle(true)}
+                  className="px-2.5 py-1 text-[11px] font-semibold bg-white text-red-700 border border-red-200 hover:bg-red-100/60 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  Choose Google Account
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                className={
+                  toast.type === 'err'
+                    ? 'text-red-500 hover:text-red-700'
+                    : 'text-slate-400 hover:text-white'
+                }
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
 

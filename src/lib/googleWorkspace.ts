@@ -10,6 +10,19 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
         'Google authorization expired. Please click "Connect Google" in the top bar and try again.'
       );
     }
+    if (res.status === 403) {
+      const apiMsg = typeof data?.error === 'string' ? data.error : '';
+      if (apiMsg.toLowerCase().includes('insufficient')) {
+        clearGoogleAccessToken();
+        throw new Error(
+          'Missing Google Drive or Calendar permissions. Click "Connect Google" and check all permission boxes.'
+        );
+      }
+      throw new Error(
+        apiMsg ||
+          'Google Workspace access denied (403). Ensure your Google email is an authorized Test User and Drive/Calendar APIs are enabled.'
+      );
+    }
     throw new Error(data?.error || `Request failed with status ${res.status}`);
   }
   return data as T;

@@ -30,6 +30,7 @@ import {
   authorizeGoogleWorkspaceForCurrentUser,
   clearGoogleAccessToken,
   getGoogleAccessToken,
+  getGoogleAccountEmail,
   subscribeGoogleTokenState,
 } from '../lib/firebase';
 import {
@@ -44,8 +45,10 @@ interface AuthContextValue {
   profile: UserProfile | null;
   teamMembers: TeamMember[];
   authLoading: boolean;
+  authError: string | null;
   googleConnected: boolean;
   googleConnecting: boolean;
+  googleAccountEmail: string | null;
   isAdmin: boolean;
   isManager: boolean;
   registerWithEmail: (params: {
@@ -56,7 +59,9 @@ interface AuthContextValue {
   }) => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
-  connectGoogleWorkspace: () => Promise<void>;
+  connectGoogleWorkspace: (options?: {
+    forceAccountSelect?: boolean;
+  }) => Promise<string | null>;
   sendResetEmail: (email: string) => Promise<void>;
   resendVerification: () => Promise<void>;
   refreshVerification: () => Promise<boolean>;
@@ -76,14 +81,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [googleConnected, setGoogleConnected] = useState(() =>
     Boolean(getGoogleAccessToken())
   );
+  const [googleAccountEmail, setGoogleAccountEmail] = useState<string | null>(() =>
+    getGoogleAccountEmail()
+  );
   const [googleConnecting, setGoogleConnecting] = useState(false);
-  const [, setAuthRevision] = useState(0);
+  const [authRevision, setAuthRevision] = useState(0);
 
   useEffect(() => {
-    return subscribeGoogleTokenState(setGoogleConnected);
+    return subscribeGoogleTokenState((connected, email) => {
+      setGoogleConnected(connected);
+      setGoogleAccountEmail(email);
+    });
   }, []);
 
   useEffect(() => {
@@ -159,6 +171,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let profileUnsub: (() => void) | undefined;
     let teamUnsub: (() => void) | undefined;
 
+    const reportAsyncFirestoreError = (
+      error: unknown,
+      operationType: OperationType,
+      path: string
+    ) => {
+      try {
+        handleFirestoreError(error, operationType, path);
+      } catch {
+        // Logged via handleFirestoreError; avoid unhandled async throw
+      }
+      const msg =
+        error instanceof Error ? error.message : 'Failed to load account profile.';
+      setAuthError(msg);
+    };
+
     const authUnsub = onAuthStateChanged(auth, async (firebaseUser) => {
       if (profileUnsub) {
         profileUnsub();
@@ -170,11 +197,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       setUser(firebaseUser);
+      setAuthError(null);
       setGoogleConnected(Boolean(getGoogleAccessToken()));
+      setGoogleAccountEmail(getGoogleAccountEmail());
 
       if (!firebaseUser) {
         clearGoogleAccessToken();
         setGoogleConnected(false);
+        setGoogleAccountEmail(null);
         setProfile(null);
         setTeamMembers([]);
         setAuthLoading(false);
@@ -200,7 +230,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setAuthLoading(false);
           },
           (error) => {
-            handleFirestoreError(error, OperationType.GET, `users/${firebaseUser.uid}`);
+            reportAsyncFirestoreError(error, OperationType.GET, `users/${firebaseUser.uid}`);
+            setAuthLoading(false);
           }
         );
 
@@ -216,11 +247,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setTeamMembers(members);
           },
           (error) => {
-            handleFirestoreError(error, OperationType.LIST, 'teamDirectory');
+            reportAsyncFirestoreError(error, OperationType.LIST, 'teamDirectory');
           }
         );
       } catch (err) {
-        console.error('Auth initialization error:', err);
+        const msg =
+          err instanceof Error ? err.message : 'Failed to initialize user profile.';
+        setAuthError(msg);
         setAuthLoading(false);
       }
     });
@@ -230,7 +263,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (profileUnsub) profileUnsub();
       if (teamUnsub) teamUnsub();
     };
-  }, [ensureUserProfile]);
+  }, [ensureUserProfile, authRevision]);
 
   const registerWithEmail = async ({
     displayName,
@@ -259,12 +292,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const res = await signInWithGoogleWorkspace();
       setGoogleConnected(Boolean(res.accessToken));
+      setGoogleAccountEmail(res.user.email || getGoogleAccountEmail());
     } finally {
       setGoogleConnecting(false);
     }
   };
 
-  const connectGoogleWorkspace = async () => {
+  const connectGoogleWorkspace = async (options?: {
+    forceAccountSelect?: boolean;
+  }): Promise<string | null> => {
     if (googleConnecting) {
       throw new Error(
         'Google authorization is already in progress. Please complete or close the open popup.'
@@ -272,8 +308,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     setGoogleConnecting(true);
     try {
-      const token = await authorizeGoogleWorkspaceForCurrentUser();
-      setGoogleConnected(Boolean(token));
+      const { accessToken, email } = await authorizeGoogleWorkspaceForCurrentUser(options);
+      setGoogleConnected(Boolean(accessToken));
+      setGoogleAccountEmail(email);
+      return email;
     } finally {
       setGoogleConnecting(false);
     }
@@ -292,16 +330,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!auth.currentUser) return false;
     await auth.currentUser.reload();
     const refreshed = auth.currentUser;
-    setUser(refreshed);
-    setAuthRevision((v) => v + 1);
     if (refreshed && refreshed.emailVerified) {
+      await refreshed.getIdToken(true);
+      setUser(auth.currentUser ?? refreshed);
       await ensureUserProfile(refreshed);
       const userSnap = await getDoc(doc(db, 'users', refreshed.uid));
       if (userSnap.exists()) {
         setProfile(userSnap.data() as UserProfile);
       }
+      setAuthRevision((v) => v + 1);
       return true;
     }
+    setUser(refreshed);
+    setAuthRevision((v) => v + 1);
     return false;
   };
 
@@ -367,6 +408,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = async () => {
     clearGoogleAccessToken();
     setGoogleConnected(false);
+    setGoogleAccountEmail(null);
     await signOut(auth);
   };
 
@@ -382,8 +424,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         profile,
         teamMembers,
         authLoading,
+        authError,
         googleConnected,
         googleConnecting,
+        googleAccountEmail,
         isAdmin,
         isManager,
         registerWithEmail,

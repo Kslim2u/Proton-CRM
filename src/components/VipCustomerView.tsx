@@ -465,8 +465,13 @@ export const VipCustomerView: React.FC = () => {
   const handleConnectGoogle = async () => {
     setActionMsg(null);
     try {
-      await connectGoogleWorkspace();
-      setActionMsg({ type: 'ok', text: 'Google Drive & Calendar connected.' });
+      const connectedEmail = await connectGoogleWorkspace();
+      setActionMsg({
+        type: 'ok',
+        text: connectedEmail
+          ? `Connected to ${connectedEmail} (Google Drive & Calendar).`
+          : 'Google Drive & Calendar connected.',
+      });
     } catch (err) {
       setActionMsg({
         type: 'err',

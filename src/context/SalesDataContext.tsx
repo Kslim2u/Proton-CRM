@@ -33,6 +33,68 @@ import {
   VipCustomer,
 } from '../types';
 
+export type DataCollectionKey =
+  | 'salesReports'
+  | 'vipCustomers'
+  | 'leads'
+  | 'bookings'
+  | 'tasks'
+  | 'reminders'
+  | 'carModels'
+  | 'tradeIns';
+
+const ALL_COLLECTION_KEYS: DataCollectionKey[] = [
+  'salesReports',
+  'vipCustomers',
+  'leads',
+  'bookings',
+  'tasks',
+  'reminders',
+  'carModels',
+  'tradeIns',
+];
+
+const DASHBOARD_COLLECTION_KEYS: DataCollectionKey[] = [
+  'salesReports',
+  'vipCustomers',
+  'leads',
+  'bookings',
+  'reminders',
+];
+
+function createSettledMap(initialValue: boolean): Record<DataCollectionKey, boolean> {
+  return {
+    salesReports: initialValue,
+    vipCustomers: initialValue,
+    leads: initialValue,
+    bookings: initialValue,
+    tasks: initialValue,
+    reminders: initialValue,
+    carModels: initialValue,
+    tradeIns: initialValue,
+  };
+}
+
+function formatCollectionErrorMessage(colKey: DataCollectionKey, err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const raw = err instanceof Error ? err.message : String(err);
+  const combined = `${code} ${raw}`.toLowerCase();
+
+  if (combined.includes('permission-denied') || combined.includes('insufficient permissions')) {
+    return `Permission denied when reading ${colKey}. Verify your account permissions or Firestore rules.`;
+  }
+  if (combined.includes('unavailable') || combined.includes('offline')) {
+    return `Unable to reach Firestore for ${colKey}. Check your internet connection.`;
+  }
+  if (combined.includes('failed-precondition') || combined.includes('index')) {
+    return `Firestore index or precondition required for ${colKey}.`;
+  }
+  return raw || `Failed to load ${colKey}.`;
+}
+
 interface SalesDataContextValue {
   salesReports: SalesReportEntry[];
   vipCustomers: VipCustomer[];
@@ -46,6 +108,10 @@ interface SalesDataContextValue {
   addCarModel: (name: string) => Promise<string>;
   deleteCarModel: (model: CustomCarModel) => Promise<void>;
   loadingData: boolean;
+  dashboardLoading: boolean;
+  dataError: string | null;
+  collectionErrors: Partial<Record<DataCollectionKey, string>>;
+  refreshData: () => void;
   dataScope: DataScopeFilter;
   setDataScope: (scope: DataScopeFilter) => void;
   filteredSalesReports: SalesReportEntry[];
@@ -73,16 +139,28 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [customCarModels, setCustomCarModels] = useState<CustomCarModel[]>([]);
   const [tradeIns, setTradeIns] = useState<TradeInRecord[]>([]);
-  const [loadingCount, setLoadingCount] = useState(0);
+  const [settledMap, setSettledMap] = useState<Record<DataCollectionKey, boolean>>(() =>
+    createSettledMap(true)
+  );
+  const [collectionErrors, setCollectionErrors] = useState<
+    Partial<Record<DataCollectionKey, string>>
+  >({});
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [dataScope, setDataScope] = useState<DataScopeFilter>('all');
 
+  const userUid = user?.uid ?? null;
+  const userEmailVerified = Boolean(user?.emailVerified);
   const isBootstrappedAdmin = Boolean(
-    user?.emailVerified &&
+    userEmailVerified &&
       user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
   );
 
+  const refreshData = useCallback(() => {
+    setReloadNonce((n) => n + 1);
+  }, []);
+
   useEffect(() => {
-    if (!user || !user.emailVerified) {
+    if (!userUid || !userEmailVerified) {
       setSalesReports([]);
       setVipCustomers([]);
       setLeads([]);
@@ -91,107 +169,174 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
       setReminders([]);
       setCustomCarModels([]);
       setTradeIns([]);
-      setLoadingCount(0);
+      setCollectionErrors({});
+      setSettledMap(createSettledMap(true));
       return;
     }
 
-    setLoadingCount(8);
-    const doneOne = () => setLoadingCount((c) => Math.max(0, c - 1));
+    let isActive = true;
+    setCollectionErrors({});
+    setSettledMap(createSettledMap(false));
+
+    const markSettled = (key: DataCollectionKey) => {
+      if (!isActive) return;
+      setSettledMap((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+    };
+
+    const clearCollectionError = (key: DataCollectionKey) => {
+      if (!isActive) return;
+      setCollectionErrors((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    };
+
+    const handleListenerError = (key: DataCollectionKey, err: unknown) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, key);
+      } catch {
+        // Structured error logged by handleFirestoreError; handle gracefully in UI state
+      }
+      if (!isActive) return;
+      const readable = formatCollectionErrorMessage(key, err);
+      setCollectionErrors((prev) => ({ ...prev, [key]: readable }));
+      markSettled(key);
+    };
 
     const makeQuery = (colName: string) =>
       isBootstrappedAdmin
         ? query(collection(db, colName))
         : query(
             collection(db, colName),
-            where('visibleToUids', 'array-contains', user.uid)
+            where('visibleToUids', 'array-contains', userUid)
           );
 
     const unsubSales = onSnapshot(
       makeQuery('salesReports'),
       (snap) => {
+        if (!isActive) return;
         setSalesReports(
           snap.docs.map((d) => ({ id: d.id, ...d.data() } as SalesReportEntry))
         );
-        doneOne();
+        clearCollectionError('salesReports');
+        markSettled('salesReports');
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'salesReports')
+      (err) => handleListenerError('salesReports', err)
     );
 
     const unsubVip = onSnapshot(
       makeQuery('vipCustomers'),
       (snap) => {
+        if (!isActive) return;
         setVipCustomers(
           snap.docs.map((d) => ({ id: d.id, ...d.data() } as VipCustomer))
         );
-        doneOne();
+        clearCollectionError('vipCustomers');
+        markSettled('vipCustomers');
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'vipCustomers')
+      (err) => handleListenerError('vipCustomers', err)
     );
 
     const unsubLeads = onSnapshot(
       makeQuery('leads'),
       (snap) => {
+        if (!isActive) return;
         setLeads(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Lead)));
-        doneOne();
+        clearCollectionError('leads');
+        markSettled('leads');
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'leads')
+      (err) => handleListenerError('leads', err)
     );
 
     const unsubBookings = onSnapshot(
       makeQuery('bookings'),
       (snap) => {
+        if (!isActive) return;
         setBookings(
           snap.docs.map((d) => ({ id: d.id, ...d.data() } as Booking))
         );
-        doneOne();
+        clearCollectionError('bookings');
+        markSettled('bookings');
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'bookings')
+      (err) => handleListenerError('bookings', err)
     );
 
     const unsubTasks = onSnapshot(
       makeQuery('tasks'),
       (snap) => {
+        if (!isActive) return;
         setTasks(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Task)));
-        doneOne();
+        clearCollectionError('tasks');
+        markSettled('tasks');
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'tasks')
+      (err) => handleListenerError('tasks', err)
     );
 
     const unsubReminders = onSnapshot(
       makeQuery('reminders'),
       (snap) => {
+        if (!isActive) return;
         setReminders(
           snap.docs.map((d) => ({ id: d.id, ...d.data() } as Reminder))
         );
-        doneOne();
+        clearCollectionError('reminders');
+        markSettled('reminders');
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'reminders')
+      (err) => handleListenerError('reminders', err)
     );
 
     const unsubModels = onSnapshot(
       query(collection(db, 'carModels'), where('isActive', '==', true)),
       (snap) => {
+        if (!isActive) return;
         const items = snap.docs
           .map((d) => ({ id: d.id, ...d.data() } as CustomCarModel))
           .sort((a, b) => a.name.localeCompare(b.name));
         setCustomCarModels(items);
-        doneOne();
+        clearCollectionError('carModels');
+        markSettled('carModels');
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'carModels')
+      (err) => handleListenerError('carModels', err)
     );
 
     const unsubTradeIns = onSnapshot(
       makeQuery('tradeIns'),
       (snap) => {
+        if (!isActive) return;
         setTradeIns(
           snap.docs.map((d) => ({ id: d.id, ...d.data() } as TradeInRecord))
         );
-        doneOne();
+        clearCollectionError('tradeIns');
+        markSettled('tradeIns');
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'tradeIns')
+      (err) => handleListenerError('tradeIns', err)
     );
 
+    // Safety guard: never leave skeleton loading stuck indefinitely on offline/stalled connections
+    const timeoutId = window.setTimeout(() => {
+      if (!isActive) return;
+      setSettledMap((prev) => {
+        const pendingKeys = ALL_COLLECTION_KEYS.filter((k) => !prev[k]);
+        if (pendingKeys.length === 0) return prev;
+        setCollectionErrors((errPrev) => {
+          const next = { ...errPrev };
+          for (const k of pendingKeys) {
+            if (!next[k]) {
+              next[k] =
+                'Firestore response timed out. Showing available data — check your connection and click Retry.';
+            }
+          }
+          return next;
+        });
+        return createSettledMap(true);
+      });
+    }, 10000);
+
     return () => {
+      isActive = false;
+      window.clearTimeout(timeoutId);
       unsubSales();
       unsubVip();
       unsubLeads();
@@ -201,7 +346,24 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
       unsubModels();
       unsubTradeIns();
     };
-  }, [user, isBootstrappedAdmin]);
+  }, [userUid, userEmailVerified, isBootstrappedAdmin, reloadNonce]);
+
+  const loadingData = useMemo(
+    () => ALL_COLLECTION_KEYS.some((key) => !settledMap[key]),
+    [settledMap]
+  );
+
+  const dashboardLoading = useMemo(
+    () => DASHBOARD_COLLECTION_KEYS.some((key) => !settledMap[key]),
+    [settledMap]
+  );
+
+  const dataError = useMemo(() => {
+    const entries = Object.values(collectionErrors).filter(Boolean) as string[];
+    if (entries.length === 0) return null;
+    const unique = Array.from(new Set(entries));
+    return unique[0];
+  }, [collectionErrors]);
 
   const salesCarModels = useMemo(() => {
     const result: string[] = [...SALES_CAR_MODELS];
@@ -363,7 +525,11 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
         allCarModels,
         addCarModel,
         deleteCarModel,
-        loadingData: loadingCount > 0,
+        loadingData,
+        dashboardLoading,
+        dataError,
+        collectionErrors,
+        refreshData,
         dataScope,
         setDataScope,
         filteredSalesReports,
