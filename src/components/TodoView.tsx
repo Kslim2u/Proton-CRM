@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Calendar as CalendarIcon,
@@ -9,6 +9,7 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import {
@@ -19,7 +20,12 @@ import {
   deleteDoc,
   serverTimestamp,
 } from 'firebase/firestore';
-import { db, OperationType, handleFirestoreError } from '../lib/firebase';
+import {
+  db,
+  OperationType,
+  getGoogleAccessToken,
+  handleFirestoreError,
+} from '../lib/firebase';
 import {
   createGoogleCalendarEvent,
   updateGoogleCalendarEvent,
@@ -43,6 +49,14 @@ function toLocalIsoDate(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+function toIsoDateTime(localDateTime: string): string {
+  const parsed = new Date(localDateTime);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error('Invalid task date & time. Please choose a valid date and time.');
+  }
+  return parsed.toISOString();
 }
 
 export const TodoView: React.FC = () => {
@@ -74,12 +88,19 @@ export const TodoView: React.FC = () => {
   const [remarks, setRemarks] = useState('');
   const [syncToCalendar, setSyncToCalendar] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const [retrySyncTask, setRetrySyncTask] = useState<Task | null>(null);
+  const [syncingTaskId, setSyncingTaskId] = useState<string | null>(null);
+  const syncingIdsRef = useRef<Set<string>>(new Set());
+  const createdEventCacheRef = useRef<
+    Map<string, { eventId: string; htmlLink: string }>
+  >(new Map());
 
   const visibleTasks = useMemo(() => {
     return filteredTasks
@@ -156,7 +177,9 @@ export const TodoView: React.FC = () => {
     setStatus('Pending');
     setRemarks('');
     setSyncToCalendar(googleConnected);
+    setModalError(null);
     setFeedback(null);
+    setRetrySyncTask(null);
     setShowModal(true);
   };
 
@@ -171,15 +194,132 @@ export const TodoView: React.FC = () => {
     setStatus(task.status);
     setRemarks(task.remarks || '');
     setSyncToCalendar(Boolean(task.googleCalendarEventId));
+    setModalError(null);
     setFeedback(null);
+    setRetrySyncTask(null);
     setShowModal(true);
+  };
+
+  const syncTaskToGoogleCalendar = async (
+    task: Task,
+    options?: { promptAuthIfMissing?: boolean }
+  ): Promise<boolean> => {
+    if (syncingIdsRef.current.has(task.id)) return false;
+
+    const latestFromStore = filteredTasks.find((t) => t.id === task.id);
+    const targetTask = latestFromStore
+      ? {
+          ...latestFromStore,
+          ...task,
+          googleCalendarEventId:
+            task.googleCalendarEventId || latestFromStore.googleCalendarEventId || '',
+          googleCalendarHtmlLink:
+            task.googleCalendarHtmlLink || latestFromStore.googleCalendarHtmlLink || '',
+        }
+      : task;
+
+    syncingIdsRef.current.add(targetTask.id);
+    setSyncingTaskId(targetTask.id);
+
+    try {
+      if (!getGoogleAccessToken()) {
+        if (options?.promptAuthIfMissing) {
+          await connectGoogleWorkspace();
+        }
+      }
+
+      if (!getGoogleAccessToken()) {
+        throw new Error(
+          'Google Calendar is not connected for this session. Click "Retry Sync" to connect Google and sync this task.'
+        );
+      }
+
+      const startIso = toIsoDateTime(targetTask.dateTime);
+      const endIso = new Date(new Date(startIso).getTime() + 60 * 60 * 1000).toISOString();
+      const eventSummary = `[${targetTask.category}] ${targetTask.title.trim()}`;
+      const eventDesc = `Customer: ${targetTask.customerContact || 'N/A'}\nAssigned: ${targetTask.assignedPersonName || 'Advisor'}\nStatus: ${targetTask.status}\n${targetTask.remarks || ''}`.trim();
+
+      const cachedEvent = createdEventCacheRef.current.get(targetTask.id);
+      const existingEventId =
+        targetTask.googleCalendarEventId || cachedEvent?.eventId || '';
+
+      let finalEventId = existingEventId;
+      let finalHtmlLink =
+        targetTask.googleCalendarHtmlLink || cachedEvent?.htmlLink || '';
+
+      if (cachedEvent && !targetTask.googleCalendarEventId) {
+        // Event already created on Google Calendar in a prior attempt; persist link without duplicating
+        finalEventId = cachedEvent.eventId;
+        finalHtmlLink = cachedEvent.htmlLink;
+      } else if (existingEventId) {
+        const updated = await updateGoogleCalendarEvent(existingEventId, {
+          summary: eventSummary,
+          description: eventDesc,
+          location: targetTask.location || '',
+          startDateTime: startIso,
+          endDateTime: endIso,
+        });
+        finalEventId = updated.eventId;
+        finalHtmlLink = updated.htmlLink;
+      } else {
+        const created = await createGoogleCalendarEvent({
+          summary: eventSummary,
+          description: eventDesc,
+          location: targetTask.location || '',
+          startDateTime: startIso,
+          endDateTime: endIso,
+          reminderMinutes: targetTask.reminderMinutes ?? 30,
+        });
+        finalEventId = created.eventId;
+        finalHtmlLink = created.htmlLink;
+        createdEventCacheRef.current.set(targetTask.id, {
+          eventId: finalEventId,
+          htmlLink: finalHtmlLink,
+        });
+      }
+
+      await updateDoc(doc(db, 'tasks', targetTask.id), {
+        googleCalendarEventId: finalEventId,
+        googleCalendarHtmlLink: finalHtmlLink,
+        updatedAt: serverTimestamp(),
+      });
+
+      createdEventCacheRef.current.delete(targetTask.id);
+      setRetrySyncTask(null);
+      setFeedback({ type: 'ok', text: 'Google Calendar Synced' });
+      return true;
+    } catch (err) {
+      const reason =
+        err instanceof Error ? err.message : 'Unable to sync with Google Calendar.';
+      setRetrySyncTask(targetTask);
+      setFeedback({
+        type: 'err',
+        text: `Task saved, but Google Calendar sync failed: ${reason}`,
+      });
+      return false;
+    } finally {
+      syncingIdsRef.current.delete(targetTask.id);
+      setSyncingTaskId((prev) => (prev === targetTask.id ? null : prev));
+    }
   };
 
   const handleSaveTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    const cleanTitle = title.trim().slice(0, 160);
+    if (!cleanTitle) {
+      setModalError('Task title is required.');
+      return;
+    }
+    if (!dateTime) {
+      setModalError('Date & Time is required.');
+      return;
+    }
+
     setSaving(true);
+    setModalError(null);
     setFeedback(null);
+    setRetrySyncTask(null);
 
     const personId = assignedPersonId || user.uid;
     const personName =
@@ -187,80 +327,65 @@ export const TodoView: React.FC = () => {
       profile?.displayName ||
       'Advisor';
 
-    let calEventId = editingTask?.googleCalendarEventId || '';
-    let calHtmlLink = editingTask?.googleCalendarHtmlLink || '';
+    const basePayload = {
+      title: cleanTitle,
+      category,
+      dateTime: dateTime.slice(0, 40),
+      customerContact: (editingTask?.customerContact || '').trim().slice(0, 150),
+      location: location.trim().slice(0, 200),
+      assignedPersonId: personId,
+      assignedPersonName: personName.slice(0, 100),
+      reminderMinutes: Math.max(0, Math.min(43200, Number(reminderMinutes) || 30)),
+      status,
+      remarks: remarks.trim().slice(0, 1000),
+      visibleToUids: buildVisibleUids(personId),
+    };
 
+    // 1. Always save task to Firestore first (completely independent of Calendar sync)
+    let savedTask: Task;
     try {
-      if (syncToCalendar && googleConnected) {
-        const eventSummary = `[${category}] ${title.trim()}`;
-        const existingContact = editingTask?.customerContact || '';
-        const eventDesc = `Customer: ${existingContact || 'N/A'}\nAssigned: ${personName}\nStatus: ${status}\n${remarks}`;
-
-        if (calEventId) {
-          const updated = await updateGoogleCalendarEvent(calEventId, {
-            summary: eventSummary,
-            description: eventDesc,
-            location,
-            startDateTime: dateTime,
-          });
-          calEventId = updated.eventId;
-          calHtmlLink = updated.htmlLink;
-        } else {
-          const created = await createGoogleCalendarEvent({
-            summary: eventSummary,
-            description: eventDesc,
-            location,
-            startDateTime: dateTime,
-            reminderMinutes: Number(reminderMinutes) || 30,
-          });
-          calEventId = created.eventId;
-          calHtmlLink = created.htmlLink;
-        }
-      }
-
-      const payload = {
-        title: title.trim().slice(0, 160),
-        category,
-        dateTime: dateTime.slice(0, 40),
-        customerContact: (editingTask?.customerContact || '').trim().slice(0, 150),
-        location: location.trim().slice(0, 200),
-        assignedPersonId: personId,
-        assignedPersonName: personName.slice(0, 100),
-        reminderMinutes: Math.max(0, Math.min(43200, Number(reminderMinutes) || 30)),
-        status,
-        remarks: remarks.trim().slice(0, 1000),
-        googleCalendarEventId: calEventId,
-        googleCalendarHtmlLink: calHtmlLink,
-        visibleToUids: buildVisibleUids(personId),
-      };
-
       if (editingTask) {
         await updateDoc(doc(db, 'tasks', editingTask.id), {
-          ...payload,
+          ...basePayload,
           updatedAt: serverTimestamp(),
         });
+        savedTask = {
+          ...editingTask,
+          ...basePayload,
+        };
       } else {
-        await addDoc(collection(db, 'tasks'), {
-          ...payload,
+        const newDocPayload = {
+          ...basePayload,
+          googleCalendarEventId: '',
+          googleCalendarHtmlLink: '',
           ownerId: user.uid,
           isDemo: false,
+        };
+        const createdRef = await addDoc(collection(db, 'tasks'), {
+          ...newDocPayload,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        savedTask = {
+          ...newDocPayload,
+          id: createdRef.id,
+        };
       }
-
-      setShowModal(false);
-      setFeedback({
-        type: 'ok',
-        text: calEventId ? 'Saved & synced.' : 'Task saved.',
-      });
     } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Save failed.',
-      });
-    } finally {
+      setModalError(err instanceof Error ? err.message : 'Failed to save task.');
       setSaving(false);
+      return;
+    }
+
+    // Task is persisted in Firestore; close modal immediately
+    setShowModal(false);
+    setSaving(false);
+
+    // 2. Independently perform Google Calendar sync if checked
+    if (syncToCalendar) {
+      await syncTaskToGoogleCalendar(savedTask, { promptAuthIfMissing: false });
+    } else {
+      setFeedback({ type: 'ok', text: 'Task saved.' });
     }
   };
 
@@ -279,26 +404,7 @@ export const TodoView: React.FC = () => {
 
   const handleSyncSingleTaskToCalendar = async (task: Task) => {
     setFeedback(null);
-    try {
-      const created = await createGoogleCalendarEvent({
-        summary: `[${task.category}] ${task.title}`,
-        description: `Customer: ${task.customerContact || 'N/A'}\nAssigned: ${task.assignedPersonName || ''}\n${task.remarks || ''}`,
-        location: task.location || '',
-        startDateTime: task.dateTime,
-        reminderMinutes: task.reminderMinutes ?? 30,
-      });
-      await updateDoc(doc(db, 'tasks', task.id), {
-        googleCalendarEventId: created.eventId,
-        googleCalendarHtmlLink: created.htmlLink,
-        updatedAt: serverTimestamp(),
-      });
-      setFeedback({ type: 'ok', text: `Synced "${task.title}".` });
-    } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Sync failed.',
-      });
-    }
+    await syncTaskToGoogleCalendar(task, { promptAuthIfMissing: true });
   };
 
   const handleConfirmDeleteTask = async () => {
@@ -367,18 +473,39 @@ export const TodoView: React.FC = () => {
 
       {feedback && (
         <div
-          className={`px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 ${
+          className={`px-4 py-2.5 rounded-xl text-xs flex items-center justify-between gap-3 ${
             feedback.type === 'ok'
               ? 'bg-emerald-50/90 text-emerald-700 border border-emerald-200/70'
               : 'bg-red-50/90 text-red-700 border border-red-200/70'
           }`}
         >
-          {feedback.type === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-          ) : (
-            <AlertCircle className="w-4 h-4 shrink-0" />
+          <div className="flex items-center gap-2 min-w-0">
+            {feedback.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+          {feedback.type === 'err' && retrySyncTask && (
+            <button
+              type="button"
+              disabled={syncingTaskId === retrySyncTask.id || googleConnecting}
+              onClick={() =>
+                void syncTaskToGoogleCalendar(retrySyncTask, {
+                  promptAuthIfMissing: true,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-white border border-red-200 hover:bg-red-50 disabled:opacity-60 rounded-lg transition-colors shrink-0 whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  syncingTaskId === retrySyncTask.id ? 'animate-spin' : ''
+                }`}
+              />
+              {syncingTaskId === retrySyncTask.id ? 'Syncing...' : 'Retry Sync'}
+            </button>
           )}
-          <span>{feedback.text}</span>
         </div>
       )}
 
@@ -565,18 +692,23 @@ export const TodoView: React.FC = () => {
                             target="_blank"
                             rel="noopener noreferrer"
                             className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded-lg"
-                            title="Open Calendar"
+                            title="Google Calendar Synced"
                           >
                             <ExternalLink className="w-4 h-4" />
                           </a>
                         ) : (
                           <button
                             type="button"
+                            disabled={syncingTaskId === task.id || googleConnecting}
                             onClick={() => handleSyncSingleTaskToCalendar(task)}
-                            className="p-1.5 text-slate-500 hover:text-[#0A1428] hover:bg-slate-100 rounded-lg"
+                            className="p-1.5 text-slate-500 hover:text-[#0A1428] hover:bg-slate-100 rounded-lg disabled:opacity-50"
                             title="Sync Calendar"
                           >
-                            <CalendarIcon className="w-4 h-4" />
+                            <CalendarIcon
+                              className={`w-4 h-4 ${
+                                syncingTaskId === task.id ? 'animate-pulse text-indigo-600' : ''
+                              }`}
+                            />
                           </button>
                         )}
                         <button
@@ -767,6 +899,13 @@ export const TodoView: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveTask} className="p-6 space-y-4">
+              {modalError && (
+                <div className="px-3.5 py-2.5 rounded-xl text-xs bg-red-50/90 text-red-700 border border-red-200/70 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -827,11 +966,15 @@ export const TodoView: React.FC = () => {
                     <input
                       type="checkbox"
                       checked={syncToCalendar}
-                      disabled={!googleConnected}
                       onChange={(e) => setSyncToCalendar(e.target.checked)}
                       className="rounded border-slate-300"
                     />
                     Sync Calendar
+                    {!googleConnected && (
+                      <span className="text-[11px] font-normal text-slate-400">
+                        (Connects after save)
+                      </span>
+                    )}
                   </label>
                 </div>
               </div>

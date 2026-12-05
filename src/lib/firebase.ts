@@ -198,17 +198,16 @@ export async function signInWithGoogleWorkspace(): Promise<{
   user: User;
   accessToken: string | null;
 }> {
-  const provider = createGoogleWorkspaceProvider({ forceAccountSelect: true });
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
   try {
     const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    const accessToken = credential?.accessToken || null;
     const connectedEmail = result.user.email || null;
     if (connectedEmail) {
       setRememberedGoogleEmail(result.user.uid, connectedEmail);
     }
-    setGoogleAccessToken(accessToken, connectedEmail);
-    return { user: result.user, accessToken };
+    clearGoogleAccessToken();
+    return { user: result.user, accessToken: null };
   } catch (err) {
     throw new Error(formatGoogleAuthError(err));
   }
