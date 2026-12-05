@@ -205,27 +205,6 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "slug", "isActive", "ownerId", "createdAt", "updatedAt"]
-    },
-    "TradeInRecord": {
-      "title": "TradeInRecord",
-      "description": "Trade-in vehicle valuation record with model, spec, year, platform, offer price, and profit.",
-      "type": "object",
-      "properties": {
-        "model": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "spec": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "year": { "type": "string", "minLength": 2, "maxLength": 10 },
-        "platform": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "offerPrice": { "type": "number" },
-        "profit": { "type": "number" },
-        "assignedAdvisorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "assignedAdvisorName": { "type": "string", "maxLength": 100 },
-        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "visibleToUids": { "type": "array" },
-        "isDemo": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["model", "spec", "year", "platform", "offerPrice", "profit", "assignedAdvisorId", "ownerId", "isDemo", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -264,10 +243,6 @@
     "/carModels/{modelId}": {
       "schema": { "$ref": "#/entities/CarModelItem" },
       "description": "Custom dealership vehicle models synced across Sales Report, Leads, Bookings, and VIPs."
-    },
-    "/tradeIns/{tradeInId}": {
-      "schema": { "$ref": "#/entities/TradeInRecord" },
-      "description": "Trade-in vehicle valuations tracking model, spec, year, platform, offer price, and profit."
     }
   }
 }

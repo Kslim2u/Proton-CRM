@@ -6,7 +6,6 @@ import {
   Users,
   ClipboardCheck,
   CalendarCheck2,
-  ArrowLeftRight,
   LogOut,
   Database,
   Trash2,
@@ -39,7 +38,6 @@ const NAV_ITEMS: {
   { id: 'leads', label: 'Leads', shortLabel: 'Leads', icon: Users },
   { id: 'bookings', label: 'Bookings', shortLabel: 'Bookings', icon: ClipboardCheck },
   { id: 'vip-customers', label: 'VIPs', shortLabel: 'VIPs', icon: ShieldCheck },
-  { id: 'trade-in', label: 'Trade In', shortLabel: 'Trade In', icon: ArrowLeftRight },
   { id: 'todo', label: 'To Do', shortLabel: 'To Do', icon: CalendarCheck2 },
 ];
 
@@ -263,7 +261,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-300/80 shadow-[0_-4px_18px_-6px_rgba(10,20,40,0.12)] grid grid-cols-7 h-14">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-300/80 shadow-[0_-4px_18px_-6px_rgba(10,20,40,0.12)] grid grid-cols-6 h-14">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeMenu === item.id;

@@ -29,7 +29,6 @@ import {
   SALES_CAR_MODELS,
   SalesReportEntry,
   Task,
-  TradeInRecord,
   VipCustomer,
 } from '../types';
 
@@ -54,8 +53,6 @@ interface SalesDataContextValue {
   filteredBookings: Booking[];
   filteredTasks: Task[];
   filteredReminders: Reminder[];
-  tradeIns: TradeInRecord[];
-  filteredTradeIns: TradeInRecord[];
   buildVisibleUids: (assignedAdvisorId: string) => string[];
 }
 
@@ -72,7 +69,6 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const [tasks, setTasks] = useState<Task[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [customCarModels, setCustomCarModels] = useState<CustomCarModel[]>([]);
-  const [tradeIns, setTradeIns] = useState<TradeInRecord[]>([]);
   const [loadingCount, setLoadingCount] = useState(0);
   const [dataScope, setDataScope] = useState<DataScopeFilter>('all');
 
@@ -90,12 +86,11 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
       setTasks([]);
       setReminders([]);
       setCustomCarModels([]);
-      setTradeIns([]);
       setLoadingCount(0);
       return;
     }
 
-    setLoadingCount(8);
+    setLoadingCount(7);
     const doneOne = () => setLoadingCount((c) => Math.max(0, c - 1));
 
     const makeQuery = (colName: string) =>
@@ -180,17 +175,6 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
       (err) => handleFirestoreError(err, OperationType.LIST, 'carModels')
     );
 
-    const unsubTradeIns = onSnapshot(
-      makeQuery('tradeIns'),
-      (snap) => {
-        setTradeIns(
-          snap.docs.map((d) => ({ id: d.id, ...d.data() } as TradeInRecord))
-        );
-        doneOne();
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'tradeIns')
-    );
-
     return () => {
       unsubSales();
       unsubVip();
@@ -199,7 +183,6 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
       unsubTasks();
       unsubReminders();
       unsubModels();
-      unsubTradeIns();
     };
   }, [user, isBootstrappedAdmin]);
 
@@ -344,10 +327,6 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
     () => filterByScope(reminders),
     [filterByScope, reminders]
   );
-  const filteredTradeIns = useMemo(
-    () => filterByScope(tradeIns),
-    [filterByScope, tradeIns]
-  );
 
   return (
     <SalesDataContext.Provider
@@ -372,8 +351,6 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
         filteredBookings,
         filteredTasks,
         filteredReminders,
-        tradeIns,
-        filteredTradeIns,
         buildVisibleUids,
       }}
     >

@@ -9,7 +9,6 @@ import { SalesReportView } from './components/SalesReportView';
 import { VipCustomerView } from './components/VipCustomerView';
 import { LeadsView } from './components/LeadsView';
 import { BookingsView } from './components/BookingsView';
-import { TradeInView } from './components/TradeInView';
 import { TodoView } from './components/TodoView';
 import { MenuId } from './types';
 
@@ -44,7 +43,6 @@ const AppContent: React.FC = () => {
         )}
         {activeMenu === 'sales-report' && <SalesReportView />}
         {activeMenu === 'vip-customers' && <VipCustomerView />}
-        {activeMenu === 'trade-in' && <TradeInView />}
         {activeMenu === 'leads' && <LeadsView onNavigate={setActiveMenu} />}
         {activeMenu === 'bookings' && <BookingsView onNavigate={setActiveMenu} />}
         {activeMenu === 'todo' && <TodoView />}

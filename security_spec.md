@@ -8,7 +8,6 @@
 5. **Prevent Duplicate Counting & Terminal Locking**: `salesReports` enforce `orderRef` format and integer quantities (`1..100`). Completed `tasks` (`status == 'Completed'`), `reminders` (`status == 'Completed'`), and delivered `bookings` (`currentStage == 'Delivered'`) cannot be mutated by non-Admins.
 6. **Zero-Trust List Queries**: `allow list` rules evaluate `resource.data` directly without `get()` or `exists()` lookups, preventing O(n) read amplification and unauthorized collection scraping.
 7. **Vehicle Model Catalog Integrity**: `carModels/{modelId}` stores non-PII vehicle names (`1..50` chars), requires verified email and `ownerId == request.auth.uid` on creation, and restricts deletion/updates to Admins, Managers, or the creating owner.
-8. **Trade-In Valuation Integrity**: `tradeIns/{tradeInId}` enforces bounded `model`, `spec`, `year`, and `platform` strings, bounded numeric `offerPrice` (`>= 0`) and `profit`, immutable `ownerId`/`createdAt`, server timestamps, and zero-trust `visibleToUids` / `ownerId` / `assignedAdvisorId` access checks.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unverified Email Bypass**: Creating a `leads` document when `request.auth.token.email_verified == false`.

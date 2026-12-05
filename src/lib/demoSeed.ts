@@ -401,43 +401,6 @@ export async function seedDemoData(params: {
     count++;
   }
 
-  // 6. Sample Trade-In Valuations
-  const sampleTradeIns = [
-    {
-      id: 'demo_tradein_1',
-      model: 'Honda City',
-      spec: '1.5 V',
-      year: '2019',
-      platform: 'Carsome',
-      offerPrice: 44500,
-      profit: 2800,
-    },
-    {
-      id: 'demo_tradein_2',
-      model: 'Perodua Myvi',
-      spec: '1.5 AV',
-      year: '2020',
-      platform: 'Carro',
-      offerPrice: 36000,
-      profit: 1900,
-    },
-  ];
-
-  for (const ti of sampleTradeIns) {
-    const { id, ...rest } = ti;
-    batch.set(doc(db, 'tradeIns', id), {
-      ...rest,
-      assignedAdvisorId: uid,
-      assignedAdvisorName: displayName,
-      ownerId: uid,
-      visibleToUids,
-      isDemo: true,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    count++;
-  }
-
   try {
     await batch.commit();
     return count;
@@ -454,7 +417,6 @@ export async function clearDemoData(uid: string, isBootstrappedAdmin: boolean): 
     'bookings',
     'tasks',
     'reminders',
-    'tradeIns',
   ] as const;
 
   const batch = writeBatch(db);

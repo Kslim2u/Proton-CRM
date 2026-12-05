@@ -71,7 +71,6 @@ export type MenuId =
   | 'dashboard'
   | 'sales-report'
   | 'vip-customers'
-  | 'trade-in'
   | 'leads'
   | 'bookings'
   | 'todo';
@@ -299,23 +298,6 @@ export interface CustomCarModel {
   slug: string;
   isActive: boolean;
   ownerId: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
-}
-
-export interface TradeInRecord {
-  id: string;
-  model: string;
-  spec: string;
-  year: string;
-  platform: string;
-  offerPrice: number;
-  profit: number;
-  assignedAdvisorId: string;
-  assignedAdvisorName?: string;
-  ownerId: string;
-  visibleToUids: string[];
-  isDemo: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
