@@ -1,9 +1,15 @@
-import { getGoogleAccessToken } from './firebase';
+import { clearGoogleAccessToken, getGoogleAccessToken } from './firebase';
 import { DriveFileMeta } from '../types';
 
 async function parseJsonResponse<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401) {
+      clearGoogleAccessToken();
+      throw new Error(
+        'Google authorization expired. Please click "Connect Google" in the top bar and try again.'
+      );
+    }
     throw new Error(data?.error || `Request failed with status ${res.status}`);
   }
   return data as T;
@@ -13,7 +19,7 @@ function requireToken(): string {
   const token = getGoogleAccessToken();
   if (!token) {
     throw new Error(
-      'Google Drive & Calendar permission is not active for this session. Click "Connect Google Workspace" in the top bar to authorize.'
+      'Google Drive & Calendar permission is not active for this session. Click "Connect Google" in the top bar to authorize.'
     );
   }
   return token;

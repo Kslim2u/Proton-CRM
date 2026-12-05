@@ -11,6 +11,7 @@ import {
   Trash2,
   UserCog,
   CheckCircle2,
+  AlertCircle,
   Menu,
   X,
 } from 'lucide-react';
@@ -50,6 +51,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     user,
     profile,
     googleConnected,
+    googleConnecting,
     connectGoogleWorkspace,
     isAdmin,
     isManager,
@@ -62,7 +64,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [seeding, setSeeding] = useState(false);
   const [confirmClearDemo, setConfirmClearDemo] = useState(false);
   const [clearingDemo, setClearingDemo] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const isBootstrapAdmin = Boolean(
     user?.emailVerified &&
@@ -79,10 +81,13 @@ export const AppShell: React.FC<AppShellProps> = ({
         displayName: profile?.displayName || user.email || 'Advisor',
         visibleToUids: buildVisibleUids(user.uid),
       });
-      setToast(`Loaded ${count} demo records.`);
+      setToast({ type: 'ok', text: `Loaded ${count} demo records.` });
       setTimeout(() => setToast(null), 4000);
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Failed to load demo.');
+      setToast({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to load demo.',
+      });
     } finally {
       setSeeding(false);
     }
@@ -94,10 +99,24 @@ export const AppShell: React.FC<AppShellProps> = ({
     try {
       const deleted = await clearDemoData(user.uid, isBootstrapAdmin);
       setConfirmClearDemo(false);
-      setToast(`Cleared ${deleted} demo records.`);
+      setToast({ type: 'ok', text: `Cleared ${deleted} demo records.` });
       setTimeout(() => setToast(null), 4000);
     } finally {
       setClearingDemo(false);
+    }
+  };
+
+  const handleConnectGoogle = async () => {
+    setToast(null);
+    try {
+      await connectGoogleWorkspace();
+      setToast({ type: 'ok', text: 'Google Drive & Calendar connected.' });
+      setTimeout(() => setToast(null), 4000);
+    } catch (err) {
+      setToast({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to connect Google Workspace.',
+      });
     }
   };
 
@@ -233,22 +252,40 @@ export const AppShell: React.FC<AppShellProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={connectGoogleWorkspace}
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-gradient-to-r from-[#C8102E] to-[#B00D28] lg:from-[#0A1428] lg:to-[#142649] hover:brightness-110 rounded-lg shadow-xs transition-all whitespace-nowrap"
+                disabled={googleConnecting}
+                onClick={handleConnectGoogle}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-gradient-to-r from-[#C8102E] to-[#B00D28] lg:from-[#0A1428] lg:to-[#142649] hover:brightness-110 disabled:opacity-60 rounded-lg shadow-xs transition-all whitespace-nowrap"
               >
-                Connect Google
+                {googleConnecting ? 'Connecting...' : 'Connect Google'}
               </button>
             )}
           </div>
         </header>
 
         {toast && (
-          <div className="mx-4 sm:mx-8 mt-4 px-4 py-2.5 rounded-xl bg-[#0A1428] text-white text-xs flex items-center justify-between shadow-md">
-            <span>{toast}</span>
+          <div
+            className={`mx-4 sm:mx-8 mt-4 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between shadow-md ${
+              toast.type === 'err'
+                ? 'bg-red-50 text-red-700 border border-red-200'
+                : 'bg-[#0A1428] text-white'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {toast.type === 'err' ? (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+              )}
+              <span>{toast.text}</span>
+            </div>
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="text-slate-400 hover:text-white ml-4"
+              className={
+                toast.type === 'err'
+                  ? 'text-red-500 hover:text-red-700 ml-4'
+                  : 'text-slate-400 hover:text-white ml-4'
+              }
             >
               <X className="w-4 h-4" />
             </button>

@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
+import { formatGoogleAuthError } from '../lib/firebase';
+
 type AuthMode = 'login' | 'register' | 'forgot';
 
 function formatAuthError(err: unknown): { message: string } {
@@ -33,8 +35,8 @@ function formatAuthError(err: unknown): { message: string } {
   if (raw.includes('auth/weak-password')) {
     return { message: 'Password must be at least 6 characters.' };
   }
-  if (raw.includes('auth/popup-closed-by-user')) {
-    return { message: 'Sign-in cancelled.' };
+  if (raw.includes('auth/')) {
+    return { message: formatGoogleAuthError(err) };
   }
   return { message: raw };
 }

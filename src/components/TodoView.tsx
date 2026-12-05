@@ -46,8 +46,15 @@ function toLocalIsoDate(d: Date): string {
 }
 
 export const TodoView: React.FC = () => {
-  const { user, profile, teamMembers, googleConnected, connectGoogleWorkspace, isAdmin } =
-    useAuth();
+  const {
+    user,
+    profile,
+    teamMembers,
+    googleConnected,
+    googleConnecting,
+    connectGoogleWorkspace,
+    isAdmin,
+  } = useAuth();
   const { filteredTasks, buildVisibleUids } = useSalesData();
 
   const [viewMode, setViewMode] = useState<ViewMode>('calendar');
@@ -318,6 +325,19 @@ export const TodoView: React.FC = () => {
       ? visibleTasks.filter((t) => t.dateTime.startsWith(anchorDate))
       : visibleTasks;
 
+  const handleConnectGoogle = async () => {
+    setFeedback(null);
+    try {
+      await connectGoogleWorkspace();
+      setFeedback({ type: 'ok', text: 'Google Calendar connected.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to connect Google.',
+      });
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
@@ -327,10 +347,11 @@ export const TodoView: React.FC = () => {
           {!googleConnected && (
             <button
               type="button"
-              onClick={connectGoogleWorkspace}
-              className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200/90 hover:bg-[#F7F9FC] rounded-xl shadow-2xs whitespace-nowrap"
+              disabled={googleConnecting}
+              onClick={handleConnectGoogle}
+              className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200/90 hover:bg-[#F7F9FC] disabled:opacity-60 rounded-xl shadow-2xs whitespace-nowrap"
             >
-              Connect Google
+              {googleConnecting ? 'Connecting...' : 'Connect Google'}
             </button>
           )}
           <button

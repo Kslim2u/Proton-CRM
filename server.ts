@@ -21,6 +21,10 @@ function extractBearerToken(req: Request): string | null {
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.use((_req: Request, res: Response, next) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
   app.use(express.json({ limit: '15mb' }));
 
   // Health Check
@@ -230,13 +234,21 @@ async function startServer() {
       eventPayload.start = { date: allDayDate };
       eventPayload.end = { date: endDateStr };
     } else if (typeof startDateTime === 'string' && startDateTime.trim()) {
-      const startIso = new Date(startDateTime).toISOString();
-      const endIso =
+      const parsedStart = new Date(startDateTime);
+      if (Number.isNaN(parsedStart.getTime())) {
+        res.status(400).json({ error: 'Invalid startDateTime format.' });
+        return;
+      }
+      const parsedEnd =
         typeof endDateTime === 'string' && endDateTime.trim()
-          ? new Date(endDateTime).toISOString()
-          : new Date(new Date(startDateTime).getTime() + 60 * 60 * 1000).toISOString();
-      eventPayload.start = { dateTime: startIso };
-      eventPayload.end = { dateTime: endIso };
+          ? new Date(endDateTime)
+          : new Date(parsedStart.getTime() + 60 * 60 * 1000);
+      if (Number.isNaN(parsedEnd.getTime())) {
+        res.status(400).json({ error: 'Invalid endDateTime format.' });
+        return;
+      }
+      eventPayload.start = { dateTime: parsedStart.toISOString() };
+      eventPayload.end = { dateTime: parsedEnd.toISOString() };
     } else {
       res.status(400).json({ error: 'Either allDayDate or startDateTime is required.' });
       return;
@@ -293,13 +305,21 @@ async function startServer() {
     if (typeof description === 'string') patchBody.description = description.slice(0, 2000);
     if (typeof location === 'string') patchBody.location = location.slice(0, 250);
     if (typeof startDateTime === 'string' && startDateTime.trim()) {
-      const startIso = new Date(startDateTime).toISOString();
-      const endIso =
+      const parsedStart = new Date(startDateTime);
+      if (Number.isNaN(parsedStart.getTime())) {
+        res.status(400).json({ error: 'Invalid startDateTime format.' });
+        return;
+      }
+      const parsedEnd =
         typeof endDateTime === 'string' && endDateTime.trim()
-          ? new Date(endDateTime).toISOString()
-          : new Date(new Date(startDateTime).getTime() + 60 * 60 * 1000).toISOString();
-      patchBody.start = { dateTime: startIso };
-      patchBody.end = { dateTime: endIso };
+          ? new Date(endDateTime)
+          : new Date(parsedStart.getTime() + 60 * 60 * 1000);
+      if (Number.isNaN(parsedEnd.getTime())) {
+        res.status(400).json({ error: 'Invalid endDateTime format.' });
+        return;
+      }
+      patchBody.start = { dateTime: parsedStart.toISOString() };
+      patchBody.end = { dateTime: parsedEnd.toISOString() };
     }
 
     try {

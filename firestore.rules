@@ -230,6 +230,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTradeIn(data) {
+      return data.keys().hasAll(['model', 'spec', 'year', 'platform', 'offerPrice', 'profit', 'assignedAdvisorId', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['model', 'spec', 'year', 'platform', 'offerPrice', 'profit', 'assignedAdvisorId', 'assignedAdvisorName', 'ownerId', 'visibleToUids', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 80
+        && data.spec is string && data.spec.size() >= 1 && data.spec.size() <= 120
+        && data.year is string && data.year.size() >= 2 && data.year.size() <= 10
+        && data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 80
+        && (data.offerPrice is int || data.offerPrice is float) && data.offerPrice >= 0 && data.offerPrice <= 10000000
+        && (data.profit is int || data.profit is float) && data.profit >= -10000000 && data.profit <= 10000000
+        && isValidId(data.assignedAdvisorId)
+        && (!('assignedAdvisorName' in data) || (data.assignedAdvisorName is string && data.assignedAdvisorName.size() <= 100))
+        && isValidId(data.ownerId)
+        && isBoundedUidList(data.visibleToUids)
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Match Rules ---
 
     // 1. users (PII-isolated private profile)
@@ -470,6 +488,28 @@ service cloud.firestore {
           )
         );
       allow delete: if isVerified() && isValidId(modelId) && (isAdmin() || isManager() || existing().ownerId == request.auth.uid);
+    }
+
+    // 10. tradeIns
+    match /tradeIns/{tradeInId} {
+      allow get: if isVerified() && isValidId(tradeInId) && (isManager() || isVisibleDoc(existing()));
+      allow list: if isVerified() && isVisibleDoc(resource.data);
+      allow create: if isVerified() && isValidId(tradeInId) && isValidTradeIn(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(tradeInId) && isValidTradeIn(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['model', 'spec', 'year', 'platform', 'offerPrice', 'profit', 'assignedAdvisorId', 'assignedAdvisorName', 'visibleToUids', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(tradeInId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
   }
 }

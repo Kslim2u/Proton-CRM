@@ -53,8 +53,15 @@ function subtractDaysIso(dateStr: string, days: number): string {
 }
 
 export const VipCustomerView: React.FC = () => {
-  const { user, profile, teamMembers, googleConnected, connectGoogleWorkspace, isAdmin } =
-    useAuth();
+  const {
+    user,
+    profile,
+    teamMembers,
+    googleConnected,
+    googleConnecting,
+    connectGoogleWorkspace,
+    isAdmin,
+  } = useAuth();
   const { filteredVipCustomers, allCarModels, buildVisibleUids } = useSalesData();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -455,6 +462,19 @@ export const VipCustomerView: React.FC = () => {
     }
   };
 
+  const handleConnectGoogle = async () => {
+    setActionMsg(null);
+    try {
+      await connectGoogleWorkspace();
+      setActionMsg({ type: 'ok', text: 'Google Drive & Calendar connected.' });
+    } catch (err) {
+      setActionMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to connect Google.',
+      });
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
@@ -673,10 +693,11 @@ export const VipCustomerView: React.FC = () => {
                 </span>
                 <button
                   type="button"
-                  onClick={connectGoogleWorkspace}
-                  className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0A1428] hover:bg-[#132444] rounded-lg whitespace-nowrap"
+                  disabled={googleConnecting}
+                  onClick={handleConnectGoogle}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0A1428] hover:bg-[#132444] disabled:opacity-60 rounded-lg whitespace-nowrap"
                 >
-                  Connect
+                  {googleConnecting ? 'Connecting...' : 'Connect'}
                 </button>
               </div>
             )}

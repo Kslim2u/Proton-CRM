@@ -29,6 +29,7 @@ import {
   authorizeGoogleWorkspaceForCurrentUser,
   clearGoogleAccessToken,
   getGoogleAccessToken,
+  subscribeGoogleTokenState,
 } from '../lib/firebase';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
@@ -43,6 +44,7 @@ interface AuthContextValue {
   teamMembers: TeamMember[];
   authLoading: boolean;
   googleConnected: boolean;
+  googleConnecting: boolean;
   isAdmin: boolean;
   isManager: boolean;
   registerWithEmail: (params: {
@@ -68,7 +70,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [authLoading, setAuthLoading] = useState(true);
-  const [googleConnected, setGoogleConnected] = useState(false);
+  const [googleConnected, setGoogleConnected] = useState(() =>
+    Boolean(getGoogleAccessToken())
+  );
+  const [googleConnecting, setGoogleConnecting] = useState(false);
+
+  useEffect(() => {
+    return subscribeGoogleTokenState(setGoogleConnected);
+  }, []);
 
   const ensureUserProfile = useCallback(async (firebaseUser: User, branchHint?: string) => {
     if (!firebaseUser.emailVerified) return null;
@@ -230,13 +239,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const loginWithGoogle = async () => {
-    const res = await signInWithGoogleWorkspace();
-    setGoogleConnected(Boolean(res.accessToken));
+    setGoogleConnecting(true);
+    try {
+      const res = await signInWithGoogleWorkspace();
+      setGoogleConnected(Boolean(res.accessToken));
+    } finally {
+      setGoogleConnecting(false);
+    }
   };
 
   const connectGoogleWorkspace = async () => {
-    const token = await authorizeGoogleWorkspaceForCurrentUser();
-    setGoogleConnected(Boolean(token));
+    if (googleConnecting) {
+      throw new Error(
+        'Google authorization is already in progress. Please complete or close the open popup.'
+      );
+    }
+    setGoogleConnecting(true);
+    try {
+      const token = await authorizeGoogleWorkspaceForCurrentUser();
+      setGoogleConnected(Boolean(token));
+    } finally {
+      setGoogleConnecting(false);
+    }
   };
 
   const sendResetEmail = async (email: string) => {
@@ -304,6 +328,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         teamMembers,
         authLoading,
         googleConnected,
+        googleConnecting,
         isAdmin,
         isManager,
         registerWithEmail,
