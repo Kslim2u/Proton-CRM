@@ -334,6 +334,10 @@ export const AppShell: React.FC<AppShellProps> = ({
         <main className="flex-1 px-4 py-6 sm:px-8 sm:py-8 max-w-[1380px] w-full mx-auto">
           {children}
         </main>
+
+        <footer className="px-4 sm:px-8 pb-4 pt-2 max-w-[1380px] w-full mx-auto text-center text-xs text-slate-500">
+          Developed by Jingsly Lim
+        </footer>
       </div>
 
       {/* Mobile Bottom Navigation */}

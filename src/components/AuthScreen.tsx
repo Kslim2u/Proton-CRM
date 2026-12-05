@@ -233,14 +233,14 @@ export const AuthScreen: React.FC = () => {
       </div>
 
       {/* Right Form */}
-      <div className="lg:col-span-6 flex items-center justify-center p-5 sm:p-12 bg-[#E3E8F0]">
+      <div className="lg:col-span-6 flex flex-col items-center justify-center p-5 sm:p-12 bg-[#E3E8F0]">
         <div className="w-full max-w-md surface-card rounded-2xl overflow-hidden">
           <div className="lg:hidden bg-gradient-to-r from-[#0A1428] to-[#16284C] px-6 py-5 flex items-center gap-3 text-white">
             <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#D91434] to-[#A60B24] flex items-center justify-center font-display font-bold text-white">
               P
             </div>
             <span className="font-display font-semibold text-sm tracking-[0.1em] uppercase">
-              Proton Sales
+              PROTON CRM
             </span>
           </div>
 
@@ -451,6 +451,9 @@ export const AuthScreen: React.FC = () => {
             </button>
           </div>
         </div>
+        <footer className="mt-5 text-center text-xs text-slate-500">
+          Developed by Jingsly Lim
+        </footer>
       </div>
     </div>
   );
