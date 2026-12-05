@@ -89,7 +89,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     getGoogleAccountEmail()
   );
   const [googleConnecting, setGoogleConnecting] = useState(false);
-  const [authRevision, setAuthRevision] = useState(0);
+  const [userUid, setUserUid] = useState<string | null>(null);
+  const [userEmailVerified, setUserEmailVerified] = useState(false);
 
   useEffect(() => {
     return subscribeGoogleTokenState((connected, email) => {
@@ -101,7 +102,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     return onIdTokenChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
-      setAuthRevision((v) => v + 1);
+      setUserUid(firebaseUser?.uid ?? null);
+      setUserEmailVerified(Boolean(firebaseUser?.emailVerified));
     });
   }, []);
 
@@ -170,6 +172,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     let profileUnsub: (() => void) | undefined;
     let teamUnsub: (() => void) | undefined;
+    let cancelled = false;
 
     const reportAsyncFirestoreError = (
       error: unknown,
@@ -181,27 +184,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch {
         // Logged via handleFirestoreError; avoid unhandled async throw
       }
+      if (cancelled) return;
       const msg =
         error instanceof Error ? error.message : 'Failed to load account profile.';
       setAuthError(msg);
     };
 
-    const authUnsub = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (profileUnsub) {
-        profileUnsub();
-        profileUnsub = undefined;
-      }
-      if (teamUnsub) {
-        teamUnsub();
-        teamUnsub = undefined;
-      }
-
-      setUser(firebaseUser);
+    const initSession = async (uid: string | null, emailVerified: boolean) => {
+      if (cancelled) return;
       setAuthError(null);
       setGoogleConnected(Boolean(getGoogleAccessToken()));
       setGoogleAccountEmail(getGoogleAccountEmail());
 
-      if (!firebaseUser) {
+      if (!uid) {
         clearGoogleAccessToken();
         setGoogleConnected(false);
         setGoogleAccountEmail(null);
@@ -211,27 +206,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      if (!firebaseUser.emailVerified) {
+      if (!emailVerified) {
         setProfile(null);
         setTeamMembers([]);
         setAuthLoading(false);
         return;
       }
 
+      const firebaseUser = auth.currentUser;
+      if (!firebaseUser || firebaseUser.uid !== uid) {
+        setAuthLoading(false);
+        return;
+      }
+
+      setAuthLoading(true);
       try {
-        await ensureUserProfile(firebaseUser);
-        const userRef = doc(db, 'users', firebaseUser.uid);
+        const tokenResult = await firebaseUser.getIdTokenResult();
+        if (!tokenResult.claims.email_verified) {
+          await firebaseUser.getIdToken(true);
+        }
+        if (cancelled) return;
+
+        const ensuredProfile = await ensureUserProfile(firebaseUser);
+        if (cancelled) return;
+        if (ensuredProfile) {
+          setProfile(ensuredProfile);
+        }
+
+        const userRef = doc(db, 'users', uid);
         profileUnsub = onSnapshot(
           userRef,
           (snap) => {
+            if (cancelled) return;
             if (snap.exists()) {
               setProfile(snap.data() as UserProfile);
             }
             setAuthLoading(false);
           },
           (error) => {
-            reportAsyncFirestoreError(error, OperationType.GET, `users/${firebaseUser.uid}`);
-            setAuthLoading(false);
+            reportAsyncFirestoreError(error, OperationType.GET, `users/${uid}`);
+            if (!cancelled) setAuthLoading(false);
           }
         );
 
@@ -242,6 +256,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         teamUnsub = onSnapshot(
           teamQ,
           (snap) => {
+            if (cancelled) return;
             const members: TeamMember[] = snap.docs.map((d) => d.data() as TeamMember);
             members.sort((a, b) => a.displayName.localeCompare(b.displayName));
             setTeamMembers(members);
@@ -251,19 +266,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         );
       } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : 'Failed to initialize user profile.';
-        setAuthError(msg);
-        setAuthLoading(false);
+        if (!cancelled) {
+          const msg =
+            err instanceof Error ? err.message : 'Failed to initialize user profile.';
+          setAuthError(msg);
+          setAuthLoading(false);
+        }
       }
+    };
+
+    const authUnsub = onAuthStateChanged(auth, (firebaseUser) => {
+      if (cancelled) return;
+      setUser(firebaseUser);
+      const nextUid = firebaseUser?.uid ?? null;
+      const nextVerified = Boolean(firebaseUser?.emailVerified);
+      setUserUid(nextUid);
+      setUserEmailVerified(nextVerified);
     });
 
+    void initSession(userUid, userEmailVerified);
+
     return () => {
+      cancelled = true;
       authUnsub();
       if (profileUnsub) profileUnsub();
       if (teamUnsub) teamUnsub();
     };
-  }, [ensureUserProfile, authRevision]);
+  }, [userUid, userEmailVerified, ensureUserProfile]);
 
   const registerWithEmail = async ({
     displayName,
@@ -279,8 +308,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await updateProfile(cred.user, { displayName: displayName.trim() });
     await cred.user.reload();
     await sendEmailVerification(cred.user);
-    setUser(auth.currentUser ?? cred.user);
-    setAuthRevision((v) => v + 1);
+    const active = auth.currentUser ?? cred.user;
+    setUser(active);
+    setUserUid(active.uid);
+    setUserEmailVerified(Boolean(active.emailVerified));
   };
 
   const loginWithEmail = async (email: string, password: string) => {
@@ -333,16 +364,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (refreshed && refreshed.emailVerified) {
       await refreshed.getIdToken(true);
       setUser(auth.currentUser ?? refreshed);
+      setUserUid(refreshed.uid);
+      setUserEmailVerified(true);
       await ensureUserProfile(refreshed);
       const userSnap = await getDoc(doc(db, 'users', refreshed.uid));
       if (userSnap.exists()) {
         setProfile(userSnap.data() as UserProfile);
       }
-      setAuthRevision((v) => v + 1);
       return true;
     }
     setUser(refreshed);
-    setAuthRevision((v) => v + 1);
+    setUserUid(refreshed?.uid ?? null);
+    setUserEmailVerified(Boolean(refreshed?.emailVerified));
     return false;
   };
 
@@ -365,7 +398,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     await updateProfile(currentUser, { displayName: cleanName });
     setUser(auth.currentUser ?? currentUser);
-    setAuthRevision((v) => v + 1);
 
     try {
       await updateDoc(doc(db, 'users', currentUser.uid), {
@@ -414,8 +446,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const isAdmin =
     Boolean(user?.emailVerified && user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) ||
-    profile?.role === 'Admin';
-  const isManager = isAdmin || profile?.role === 'Manager';
+    (profile?.isActive !== false && profile?.role === 'Admin');
+  const isManager =
+    isAdmin || (profile?.isActive !== false && profile?.role === 'Manager');
 
   return (
     <AuthContext.Provider

@@ -130,7 +130,15 @@ const SalesDataContext = createContext<SalesDataContextValue | null>(null);
 export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const { user, teamMembers } = useAuth();
+  const {
+    user,
+    profile,
+    authLoading,
+    authError,
+    isAdmin,
+    isManager,
+    teamMembers,
+  } = useAuth();
   const [salesReports, setSalesReports] = useState<SalesReportEntry[]>([]);
   const [vipCustomers, setVipCustomers] = useState<VipCustomer[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -154,13 +162,20 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
     userEmailVerified &&
       user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
   );
+  const isInactiveAccount = Boolean(
+    !isBootstrappedAdmin && profile && profile.isActive === false
+  );
+  const hasFullCollectionAccess = Boolean(
+    isBootstrappedAdmin ||
+      (profile && profile.isActive !== false && (isAdmin || isManager))
+  );
 
   const refreshData = useCallback(() => {
     setReloadNonce((n) => n + 1);
   }, []);
 
   useEffect(() => {
-    if (!userUid || !userEmailVerified) {
+    if (!userUid || !userEmailVerified || authLoading) {
       setSalesReports([]);
       setVipCustomers([]);
       setLeads([]);
@@ -171,6 +186,42 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
       setTradeIns([]);
       setCollectionErrors({});
       setSettledMap(createSettledMap(true));
+      return;
+    }
+
+    if (isInactiveAccount) {
+      setSalesReports([]);
+      setVipCustomers([]);
+      setLeads([]);
+      setBookings([]);
+      setTasks([]);
+      setReminders([]);
+      setCustomCarModels([]);
+      setTradeIns([]);
+      setCollectionErrors({
+        leads: 'Your CRM account is currently inactive. Contact an administrator to restore access.',
+      });
+      setSettledMap(createSettledMap(true));
+      return;
+    }
+
+    if (!isBootstrappedAdmin && !profile) {
+      setSalesReports([]);
+      setVipCustomers([]);
+      setLeads([]);
+      setBookings([]);
+      setTasks([]);
+      setReminders([]);
+      setCustomCarModels([]);
+      setTradeIns([]);
+      setCollectionErrors(
+        authError
+          ? {
+              leads: authError,
+            }
+          : {}
+      );
+      setSettledMap(createSettledMap(Boolean(authError)));
       return;
     }
 
@@ -206,7 +257,7 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
     };
 
     const makeQuery = (colName: string) =>
-      isBootstrappedAdmin
+      hasFullCollectionAccess
         ? query(collection(db, colName))
         : query(
             collection(db, colName),
@@ -346,7 +397,19 @@ export const SalesDataProvider: React.FC<{ children: React.ReactNode }> = ({
       unsubModels();
       unsubTradeIns();
     };
-  }, [userUid, userEmailVerified, isBootstrappedAdmin, reloadNonce]);
+  }, [
+    userUid,
+    userEmailVerified,
+    authLoading,
+    profile?.uid,
+    profile?.role,
+    profile?.isActive,
+    authError,
+    isBootstrappedAdmin,
+    isInactiveAccount,
+    hasFullCollectionAccess,
+    reloadNonce,
+  ]);
 
   const loadingData = useMemo(
     () => ALL_COLLECTION_KEYS.some((key) => !settledMap[key]),

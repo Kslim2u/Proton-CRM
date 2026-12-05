@@ -26,28 +26,36 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'jasonlim5197@gmail.com';
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'jasonlim5197@gmail.com';
     }
     function userDocExists() {
       return exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
-    function getUserRole() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function isActiveUser() {
+      return isBootstrappedAdmin()
+        || (isVerified() && (!userDocExists() || getUserData().isActive == true));
     }
     function isAdmin() {
-      return isBootstrappedAdmin() || (isVerified() && userDocExists() && getUserRole() == 'Admin');
+      return isBootstrappedAdmin()
+        || (isVerified() && userDocExists() && getUserData().isActive == true && getUserData().role == 'Admin');
     }
     function isManager() {
-      return isAdmin() || (isVerified() && userDocExists() && getUserRole() == 'Manager');
+      return isAdmin()
+        || (isVerified() && userDocExists() && getUserData().isActive == true && getUserData().role == 'Manager');
     }
     function isBoundedUidList(arr) {
       return arr is list && arr.size() <= 20 && (arr.size() == 0 || arr[0] is string);
     }
     function isVisibleDoc(data) {
-      return isBootstrappedAdmin()
+      return isManager()
         || data.ownerId == request.auth.uid
         || data.assignedAdvisorId == request.auth.uid
-        || (data.visibleToUids is list && request.auth.uid in data.visibleToUids);
+        || request.auth.uid in data.visibleToUids;
     }
 
     // --- Entity Validation Blueprints ---
@@ -156,12 +164,12 @@ service cloud.firestore {
         && isValidCarModelName(data.carModel)
         && (!('carNumber' in data) || (data.carNumber is string && data.carNumber.size() <= 30))
         && (!('tradeIn' in data) || (data.tradeIn is string && data.tradeIn.size() <= 250))
-        && (!('pendingDocuments' in data) || data.pendingDocuments is map)
-        && (!('requestStock' in data) || data.requestStock is map)
-        && (!('louDate' in data) || data.louDate is map)
-        && (!('allocation' in data) || data.allocation is map)
-        && (!('preDelivery' in data) || data.preDelivery is map)
-        && (!('delivery' in data) || data.delivery is map)
+        && (!('pendingDocuments' in data) || (data.pendingDocuments is map))
+        && (!('requestStock' in data) || (data.requestStock is map))
+        && (!('louDate' in data) || (data.louDate is map))
+        && (!('allocation' in data) || (data.allocation is map))
+        && (!('preDelivery' in data) || (data.preDelivery is map))
+        && (!('delivery' in data) || (data.delivery is map))
         && (!('nextFollowUpDate' in data) || (data.nextFollowUpDate is string && data.nextFollowUpDate.size() <= 20))
         && data.currentStage in ['Pending Documents', 'Request Stock', 'LOU Date', 'Allocation', 'Pre-Delivery', 'Delivered']
         && (!('advisorNotifiedAt' in data) || (data.advisorNotifiedAt is string && data.advisorNotifiedAt.size() <= 40))
@@ -253,13 +261,13 @@ service cloud.firestore {
     // 1. users (PII-isolated private profile)
     match /users/{userId} {
       allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
-      allow list: if isVerified() && (isBootstrappedAdmin() || resource.data.uid == request.auth.uid);
+      allow list: if isVerified() && (isAdmin() || resource.data.uid == request.auth.uid);
       allow create: if isVerified() && isValidId(userId) && isValidUserProfile(incoming())
         && request.auth.uid == userId
         && incoming().uid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (incoming().role == 'Sales Advisor' || isBootstrappedAdmin());
+        && ((incoming().role == 'Sales Advisor' && incoming().isActive == true) || isBootstrappedAdmin());
       allow update: if isVerified() && isValidId(userId) && isValidUserProfile(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
@@ -267,6 +275,7 @@ service cloud.firestore {
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'isActive', 'branch', 'displayName', 'phone', 'updatedAt']))
           || (request.auth.uid == userId
+              && isActiveUser()
               && incoming().role == existing().role
               && incoming().isActive == existing().isActive
               && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'branch', 'updatedAt']))
@@ -276,15 +285,15 @@ service cloud.firestore {
 
     // 2. teamDirectory (Non-PII staff roster for dropdowns & role badges)
     match /teamDirectory/{userId} {
-      allow get: if isVerified() && isValidId(userId);
-      allow list: if isVerified() && resource.data.isActive is bool;
+      allow get: if isActiveUser() && isValidId(userId);
+      allow list: if isActiveUser() && resource.data.isActive in [true, false];
       allow create: if isVerified() && isValidId(userId) && isValidTeamMember(incoming())
         && request.auth.uid == userId
         && incoming().uid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (incoming().role == 'Sales Advisor' || isBootstrappedAdmin());
-      allow update: if isVerified() && isValidId(userId) && isValidTeamMember(incoming())
+        && ((incoming().role == 'Sales Advisor' && incoming().isActive == true) || isBootstrappedAdmin());
+      allow update: if isActiveUser() && isValidId(userId) && isValidTeamMember(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -300,13 +309,13 @@ service cloud.firestore {
 
     // 3. salesReports
     match /salesReports/{reportId} {
-      allow get: if isVerified() && isValidId(reportId) && (isManager() || isVisibleDoc(existing()));
-      allow list: if isVerified() && isVisibleDoc(resource.data);
-      allow create: if isVerified() && isValidId(reportId) && isValidSalesReport(incoming())
+      allow get: if isActiveUser() && isValidId(reportId) && isVisibleDoc(existing());
+      allow list: if isActiveUser() && isVisibleDoc(resource.data);
+      allow create: if isActiveUser() && isValidId(reportId) && isValidSalesReport(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(reportId) && isValidSalesReport(incoming())
+      allow update: if isActiveUser() && isValidId(reportId) && isValidSalesReport(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -320,18 +329,18 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isVerified() && isValidId(reportId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isActiveUser() && isValidId(reportId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
     // 4. vipCustomers
     match /vipCustomers/{customerId} {
-      allow get: if isVerified() && isValidId(customerId) && (isManager() || isVisibleDoc(existing()));
-      allow list: if isVerified() && isVisibleDoc(resource.data);
-      allow create: if isVerified() && isValidId(customerId) && isValidVipCustomer(incoming())
+      allow get: if isActiveUser() && isValidId(customerId) && isVisibleDoc(existing());
+      allow list: if isActiveUser() && isVisibleDoc(resource.data);
+      allow create: if isActiveUser() && isValidId(customerId) && isValidVipCustomer(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(customerId) && isValidVipCustomer(incoming())
+      allow update: if isActiveUser() && isValidId(customerId) && isValidVipCustomer(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -346,18 +355,18 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isVerified() && isValidId(customerId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isActiveUser() && isValidId(customerId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
     // 5. leads
     match /leads/{leadId} {
-      allow get: if isVerified() && isValidId(leadId) && (isManager() || isVisibleDoc(existing()));
-      allow list: if isVerified() && isVisibleDoc(resource.data);
-      allow create: if isVerified() && isValidId(leadId) && isValidLead(incoming())
+      allow get: if isActiveUser() && isValidId(leadId) && isVisibleDoc(existing());
+      allow list: if isActiveUser() && isVisibleDoc(resource.data);
+      allow create: if isActiveUser() && isValidId(leadId) && isValidLead(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(leadId) && isValidLead(incoming())
+      allow update: if isActiveUser() && isValidId(leadId) && isValidLead(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -374,18 +383,18 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isVerified() && isValidId(leadId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isActiveUser() && isValidId(leadId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
     // 6. bookings
     match /bookings/{bookingId} {
-      allow get: if isVerified() && isValidId(bookingId) && (isManager() || isVisibleDoc(existing()));
-      allow list: if isVerified() && isVisibleDoc(resource.data);
-      allow create: if isVerified() && isValidId(bookingId) && isValidBooking(incoming())
+      allow get: if isActiveUser() && isValidId(bookingId) && isVisibleDoc(existing());
+      allow list: if isActiveUser() && isVisibleDoc(resource.data);
+      allow create: if isActiveUser() && isValidId(bookingId) && isValidBooking(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(bookingId) && isValidBooking(incoming())
+      allow update: if isActiveUser() && isValidId(bookingId) && isValidBooking(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -408,20 +417,20 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isVerified() && isValidId(bookingId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isActiveUser() && isValidId(bookingId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
     // 7. tasks
     match /tasks/{taskId} {
-      allow get: if isVerified() && isValidId(taskId)
-        && (isManager() || isBootstrappedAdmin() || existing().ownerId == request.auth.uid || existing().assignedPersonId == request.auth.uid || (existing().visibleToUids is list && request.auth.uid in existing().visibleToUids));
-      allow list: if isVerified()
-        && (isBootstrappedAdmin() || resource.data.ownerId == request.auth.uid || resource.data.assignedPersonId == request.auth.uid || (resource.data.visibleToUids is list && request.auth.uid in resource.data.visibleToUids));
-      allow create: if isVerified() && isValidId(taskId) && isValidTask(incoming())
+      allow get: if isActiveUser() && isValidId(taskId)
+        && (isManager() || existing().ownerId == request.auth.uid || existing().assignedPersonId == request.auth.uid || request.auth.uid in existing().visibleToUids);
+      allow list: if isActiveUser()
+        && (isManager() || resource.data.ownerId == request.auth.uid || resource.data.assignedPersonId == request.auth.uid || request.auth.uid in resource.data.visibleToUids);
+      allow create: if isActiveUser() && isValidId(taskId) && isValidTask(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(taskId) && isValidTask(incoming())
+      allow update: if isActiveUser() && isValidId(taskId) && isValidTask(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -437,18 +446,18 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isVerified() && isValidId(taskId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isActiveUser() && isValidId(taskId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
     // 8. reminders
     match /reminders/{reminderId} {
-      allow get: if isVerified() && isValidId(reminderId) && (isManager() || isVisibleDoc(existing()));
-      allow list: if isVerified() && isVisibleDoc(resource.data);
-      allow create: if isVerified() && isValidId(reminderId) && isValidReminder(incoming())
+      allow get: if isActiveUser() && isValidId(reminderId) && isVisibleDoc(existing());
+      allow list: if isActiveUser() && isVisibleDoc(resource.data);
+      allow create: if isActiveUser() && isValidId(reminderId) && isValidReminder(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(reminderId) && isValidReminder(incoming())
+      allow update: if isActiveUser() && isValidId(reminderId) && isValidReminder(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -464,19 +473,19 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isVerified() && isValidId(reminderId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isActiveUser() && isValidId(reminderId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
     // 9. carModels (Dealership vehicle catalog, non-PII)
     match /carModels/{modelId} {
-      allow get: if isVerified() && isValidId(modelId);
-      allow list: if isVerified() && resource.data.isActive is bool;
-      allow create: if isVerified() && isValidId(modelId) && isValidCarModel(incoming())
+      allow get: if isActiveUser() && isValidId(modelId);
+      allow list: if isActiveUser() && (resource.data.isActive == true || (isManager() && resource.data.isActive == false));
+      allow create: if isActiveUser() && isValidId(modelId) && isValidCarModel(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().isActive == true
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(modelId) && isValidCarModel(incoming())
+      allow update: if isActiveUser() && isValidId(modelId) && isValidCarModel(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -487,18 +496,18 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'isActive', 'updatedAt'])
           )
         );
-      allow delete: if isVerified() && isValidId(modelId) && (isAdmin() || isManager() || existing().ownerId == request.auth.uid);
+      allow delete: if isActiveUser() && isValidId(modelId) && (isAdmin() || isManager() || existing().ownerId == request.auth.uid);
     }
 
     // 10. tradeIns
     match /tradeIns/{tradeInId} {
-      allow get: if isVerified() && isValidId(tradeInId) && (isManager() || isVisibleDoc(existing()));
-      allow list: if isVerified() && isVisibleDoc(resource.data);
-      allow create: if isVerified() && isValidId(tradeInId) && isValidTradeIn(incoming())
+      allow get: if isActiveUser() && isValidId(tradeInId) && isVisibleDoc(existing());
+      allow list: if isActiveUser() && isVisibleDoc(resource.data);
+      allow create: if isActiveUser() && isValidId(tradeInId) && isValidTradeIn(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(tradeInId) && isValidTradeIn(incoming())
+      allow update: if isActiveUser() && isValidId(tradeInId) && isValidTradeIn(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -509,7 +518,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['model', 'spec', 'year', 'platform', 'offerPrice', 'profit', 'assignedAdvisorId', 'assignedAdvisorName', 'visibleToUids', 'updatedAt'])
           )
         );
-      allow delete: if isVerified() && isValidId(tradeInId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isActiveUser() && isValidId(tradeInId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
   }
 }
