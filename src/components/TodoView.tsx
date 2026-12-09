@@ -278,11 +278,18 @@ export const TodoView: React.FC = () => {
         });
       }
 
-      await updateDoc(doc(db, 'tasks', targetTask.id), {
-        googleCalendarEventId: finalEventId,
-        googleCalendarHtmlLink: finalHtmlLink,
-        updatedAt: serverTimestamp(),
-      });
+      const safeEventId = finalEventId.slice(0, 200);
+      const safeHtmlLink = finalHtmlLink.slice(0, 500);
+
+      try {
+        await updateDoc(doc(db, 'tasks', targetTask.id), {
+          googleCalendarEventId: safeEventId,
+          googleCalendarHtmlLink: safeHtmlLink,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (fsErr) {
+        handleFirestoreError(fsErr, OperationType.UPDATE, `tasks/${targetTask.id}`);
+      }
 
       createdEventCacheRef.current.delete(targetTask.id);
       setRetrySyncTask(null);
@@ -383,7 +390,7 @@ export const TodoView: React.FC = () => {
 
     // 2. Independently perform Google Calendar sync if checked
     if (syncToCalendar) {
-      await syncTaskToGoogleCalendar(savedTask, { promptAuthIfMissing: false });
+      await syncTaskToGoogleCalendar(savedTask, { promptAuthIfMissing: true });
     } else {
       setFeedback({ type: 'ok', text: 'Task saved.' });
     }
