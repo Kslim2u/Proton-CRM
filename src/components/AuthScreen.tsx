@@ -196,8 +196,8 @@ export const AuthScreen: React.FC = () => {
       <div className="hidden lg:flex lg:col-span-6 relative bg-[#0A1428] text-white flex-col justify-between overflow-hidden">
         {!imgError ? (
           <img
-            src="/src/assets/images/auth_showroom_hero_1796317232027.jpg"
-            alt="Proton Showroom"
+            src="/assets/aistudio/image_d72bd228.png"
+            alt="Proton S70"
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
             className="absolute inset-0 w-full h-full object-cover opacity-50"
@@ -209,11 +209,13 @@ export const AuthScreen: React.FC = () => {
 
         <div className="relative z-10 p-12">
           <div className="inline-flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#D91434] to-[#A60B24] shadow-[0_2px_8px_rgba(200,16,46,0.45)] flex items-center justify-center font-display font-bold text-white text-base">
-              P
-            </div>
+            <img
+              src="/assets/aistudio/image_b1f34598.png"
+              alt="Proton CRM Logo"
+              className="w-9 h-9 rounded-full object-cover bg-white shrink-0 shadow-[0_2px_8px_rgba(10,20,40,0.45)]"
+            />
             <span className="font-display font-semibold text-base tracking-[0.1em] uppercase text-white">
-              Proton Sales
+              Proton CRM
             </span>
           </div>
         </div>

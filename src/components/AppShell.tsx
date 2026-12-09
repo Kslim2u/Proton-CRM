@@ -8,8 +8,6 @@ import {
   CalendarCheck2,
   ArrowLeftRight,
   LogOut,
-  Database,
-  Trash2,
   UserCog,
   CheckCircle2,
   AlertCircle,
@@ -19,11 +17,8 @@ import {
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
-import { useSalesData } from '../context/SalesDataContext';
-import { seedDemoData, clearDemoData } from '../lib/demoSeed';
-import { BOOTSTRAPPED_ADMIN_EMAIL, MenuId } from '../types';
+import { MenuId } from '../types';
 import { TeamManagementModal } from './TeamManagementModal';
-import { ConfirmDialog } from './ConfirmDialog';
 
 interface AppShellProps {
   activeMenu: MenuId;
@@ -62,13 +57,8 @@ export const AppShell: React.FC<AppShellProps> = ({
     isManager,
     logout,
   } = useAuth();
-  const { buildVisibleUids } = useSalesData();
-
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [teamModalOpen, setTeamModalOpen] = useState(false);
-  const [seeding, setSeeding] = useState(false);
-  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
-  const [clearingDemo, setClearingDemo] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [avatarError, setAvatarError] = useState(false);
 
@@ -88,46 +78,6 @@ export const AppShell: React.FC<AppShellProps> = ({
   useEffect(() => {
     setAvatarError(false);
   }, [accountPhotoUrl, firebaseUser?.uid]);
-
-  const isBootstrapAdmin = Boolean(
-    user?.emailVerified &&
-      user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
-  );
-
-  const handleSeedDemo = async () => {
-    if (!user) return;
-    setSeeding(true);
-    setToast(null);
-    try {
-      const count = await seedDemoData({
-        uid: user.uid,
-        displayName: profile?.displayName || user.email || 'Advisor',
-        visibleToUids: buildVisibleUids(user.uid),
-      });
-      setToast({ type: 'ok', text: `Loaded ${count} demo records.` });
-      setTimeout(() => setToast(null), 4000);
-    } catch (err) {
-      setToast({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Failed to load demo.',
-      });
-    } finally {
-      setSeeding(false);
-    }
-  };
-
-  const handleConfirmClearDemo = async () => {
-    if (!user) return;
-    setClearingDemo(true);
-    try {
-      const deleted = await clearDemoData(user.uid, isBootstrapAdmin);
-      setConfirmClearDemo(false);
-      setToast({ type: 'ok', text: `Cleared ${deleted} demo records.` });
-      setTimeout(() => setToast(null), 4000);
-    } finally {
-      setClearingDemo(false);
-    }
-  };
 
   const handleConnectGoogle = async (forceAccountSelect = false) => {
     setToast(null);
@@ -160,11 +110,13 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 bg-gradient-to-b from-[#0A1428] via-[#0D1A33] to-[#070F1F] text-slate-300 shadow-[4px_0_24px_-12px_rgba(10,20,40,0.45)]">
         <div className="h-16 px-6 flex items-center gap-3 border-b border-white/[0.08] shrink-0">
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#D91434] to-[#A60B24] shadow-[0_2px_8px_rgba(200,16,46,0.45)] flex items-center justify-center font-display font-bold text-white text-sm">
-            P
-          </div>
+          <img
+            src="/assets/aistudio/image_b1f34598.png"
+            alt="Proton Logo"
+            className="w-8 h-8 rounded-full object-cover bg-white shrink-0 shadow-[0_2px_8px_rgba(10,20,40,0.45)]"
+          />
           <span className="font-display font-semibold text-sm tracking-[0.08em] text-white whitespace-nowrap uppercase">
-            Proton
+            Proton CRM
           </span>
         </div>
 
@@ -195,25 +147,8 @@ export const AppShell: React.FC<AppShellProps> = ({
         </nav>
 
         <div className="p-4 border-t border-white/[0.08] bg-black/15 space-y-3">
-          <div className="space-y-0.5">
-            <button
-              type="button"
-              onClick={handleSeedDemo}
-              disabled={seeding}
-              className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-400 hover:text-white hover:bg-white/[0.06] rounded-lg transition-colors whitespace-nowrap"
-            >
-              <Database className="w-3.5 h-3.5" />
-              {seeding ? 'Loading...' : 'Load Demo'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmClearDemo(true)}
-              className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-400 hover:text-white hover:bg-white/[0.06] rounded-lg transition-colors whitespace-nowrap"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Clear Demo
-            </button>
-            {(isAdmin || isManager) && (
+          {(isAdmin || isManager) && (
+            <div className="space-y-0.5">
               <button
                 type="button"
                 onClick={() => setTeamModalOpen(true)}
@@ -222,10 +157,16 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <UserCog className="w-3.5 h-3.5" />
                 Team
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
-          <div className="pt-3 border-t border-white/[0.08] space-y-1.5">
+          <div
+            className={
+              isAdmin || isManager
+                ? 'pt-3 border-t border-white/[0.08] space-y-1.5'
+                : 'space-y-1.5'
+            }
+          >
             <button
               type="button"
               onClick={() => onSelectMenu('account-profile')}
@@ -489,16 +430,6 @@ export const AppShell: React.FC<AppShellProps> = ({
       <TeamManagementModal
         open={teamModalOpen}
         onClose={() => setTeamModalOpen(false)}
-      />
-
-      <ConfirmDialog
-        open={confirmClearDemo}
-        title="Clear Demo Data?"
-        description="Removes demo records only. Actual customer records remain untouched."
-        confirmLabel="Clear Demo"
-        loading={clearingDemo}
-        onConfirm={handleConfirmClearDemo}
-        onCancel={() => setConfirmClearDemo(false)}
       />
     </div>
   );
