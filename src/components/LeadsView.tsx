@@ -1262,7 +1262,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ onNavigate }) => {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Purchase Date
+                    Acquired Date
                   </label>
                   <input
                     type="date"

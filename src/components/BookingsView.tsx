@@ -74,6 +74,57 @@ function subtractDaysIso(dateStr: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+function isDocumentsCompleted(docs?: Booking['pendingDocuments']): boolean {
+  if (!docs) return false;
+  const loanDone =
+    docs.documentVerification === 'Completed' ||
+    docs.documentVerification === 'Approved';
+  return (
+    docs.documentCollection === 'Completed' &&
+    loanDone &&
+    docs.agreementSigning === 'Completed'
+  );
+}
+
+function computeAutoStage(
+  booking: Booking,
+  completedStep: 'documents' | 'lou' | 'stock' | 'allocation'
+): BookingStage | null {
+  if (booking.currentStage === 'Delivered') return null;
+
+  const docsDone = isDocumentsCompleted(booking.pendingDocuments);
+  const louDone = booking.louDate?.status === 'Completed';
+  const stockDone = booking.requestStock?.status === 'Completed';
+  const allocDone = booking.allocation?.status === 'Completed';
+
+  let targetStage: BookingStage | null = null;
+  if (completedStep === 'documents' && docsDone) {
+    targetStage = !louDone
+      ? 'LOU Date'
+      : !stockDone
+        ? 'Request Stock'
+        : !allocDone
+          ? 'Allocation'
+          : 'Pre-Delivery';
+  } else if (completedStep === 'lou' && louDone) {
+    targetStage = !stockDone
+      ? 'Request Stock'
+      : !allocDone
+        ? 'Allocation'
+        : 'Pre-Delivery';
+  } else if (completedStep === 'stock' && stockDone) {
+    targetStage = !allocDone ? 'Allocation' : 'Pre-Delivery';
+  } else if (completedStep === 'allocation' && allocDone) {
+    targetStage = 'Pre-Delivery';
+  }
+
+  if (!targetStage) return null;
+
+  const currentIdx = BOOKING_STAGES.indexOf(booking.currentStage);
+  const targetIdx = BOOKING_STAGES.indexOf(targetStage);
+  return targetIdx > currentIdx ? targetStage : null;
+}
+
 export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
   const {
     user,
@@ -1443,21 +1494,27 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                             activeBooking.pendingDocuments?.documentVerification || 'Pending';
                           const prevDocAgr =
                             activeBooking.pendingDocuments?.agreementSigning || 'Pending';
+                          const nextDocs = {
+                            documentCollection:
+                              key === 'documentCollection' ? nextStatus : prevDocCol,
+                            documentVerification:
+                              key === 'documentVerification'
+                                ? nextStatus
+                                : prevDocLoan === 'Approved'
+                                  ? 'Completed'
+                                  : prevDocLoan,
+                            agreementSigning:
+                              key === 'agreementSigning' ? nextStatus : prevDocAgr,
+                            date: activeBooking.pendingDocuments?.date || '',
+                            remarks: activeBooking.pendingDocuments?.remarks || '',
+                          };
+                          const nextStage = computeAutoStage(
+                            { ...activeBooking, pendingDocuments: nextDocs },
+                            'documents'
+                          );
                           void updateBookingProgress(activeBooking, {
-                            pendingDocuments: {
-                              documentCollection:
-                                key === 'documentCollection' ? nextStatus : prevDocCol,
-                              documentVerification:
-                                key === 'documentVerification'
-                                  ? nextStatus
-                                  : prevDocLoan === 'Approved'
-                                    ? 'Completed'
-                                    : prevDocLoan,
-                              agreementSigning:
-                                key === 'agreementSigning' ? nextStatus : prevDocAgr,
-                              date: activeBooking.pendingDocuments?.date || '',
-                              remarks: activeBooking.pendingDocuments?.remarks || '',
-                            },
+                            pendingDocuments: nextDocs,
+                            ...(nextStage ? { currentStage: nextStage } : {}),
                           });
                         }}
                         className="w-full text-xs border border-slate-200 rounded-lg px-2 py-1.5 bg-white"
@@ -1498,69 +1555,29 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
               />
             </div>
 
-            {/* B. Request Stock */}
+            {/* B. LOU */}
             <div className="py-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-900">B. Stock</span>
-                <div className="flex items-center gap-2">
-                  <select
-                    disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
-                    value={activeBooking.requestStock?.status || 'Pending'}
-                    onChange={(e) =>
-                      void updateBookingProgress(activeBooking, {
-                        requestStock: {
-                          status: e.target.value as StepStatus,
-                          date: activeBooking.requestStock?.date || '',
-                          remarks: activeBooking.requestStock?.remarks || '',
-                        },
-                      })
-                    }
-                    className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
-                  >
-                    {STEP_STATUS_OPTIONS.map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <input
-                type="text"
-                disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
-                placeholder="Notes..."
-                value={activeBooking.requestStock?.remarks || ''}
-                onChange={(e) =>
-                  scheduleBookingTextUpdate(activeBooking, {
-                    requestStock: {
-                      status: activeBooking.requestStock?.status || 'Pending',
-                      date: activeBooking.requestStock?.date || '',
-                      remarks: e.target.value,
-                    },
-                  })
-                }
-                onBlur={() => void flushBookingTextUpdate(activeBooking)}
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
-              />
-            </div>
-
-            {/* C. LOU */}
-            <div className="py-4 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-900">C. LOU</span>
+                <span className="text-xs font-semibold text-slate-900">B. LOU</span>
                 <div className="flex items-center gap-2">
                   <select
                     disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
                     value={activeBooking.louDate?.status || 'Pending'}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextLou = {
+                        status: e.target.value as StepStatus,
+                        date: activeBooking.louDate?.date || '',
+                        remarks: activeBooking.louDate?.remarks || '',
+                      };
+                      const nextStage = computeAutoStage(
+                        { ...activeBooking, louDate: nextLou },
+                        'lou'
+                      );
                       void updateBookingProgress(activeBooking, {
-                        louDate: {
-                          status: e.target.value as StepStatus,
-                          date: activeBooking.louDate?.date || '',
-                          remarks: activeBooking.louDate?.remarks || '',
-                        },
-                      })
-                    }
+                        louDate: nextLou,
+                        ...(nextStage ? { currentStage: nextStage } : {}),
+                      });
+                    }}
                     className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
                   >
                     {STEP_STATUS_OPTIONS.map((o) => (
@@ -1605,6 +1622,58 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
               />
             </div>
 
+            {/* C. Request Stock */}
+            <div className="py-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-900">C. Stock</span>
+                <div className="flex items-center gap-2">
+                  <select
+                    disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
+                    value={activeBooking.requestStock?.status || 'Pending'}
+                    onChange={(e) => {
+                      const nextStock = {
+                        status: e.target.value as StepStatus,
+                        date: activeBooking.requestStock?.date || '',
+                        remarks: activeBooking.requestStock?.remarks || '',
+                      };
+                      const nextStage = computeAutoStage(
+                        { ...activeBooking, requestStock: nextStock },
+                        'stock'
+                      );
+                      void updateBookingProgress(activeBooking, {
+                        requestStock: nextStock,
+                        ...(nextStage ? { currentStage: nextStage } : {}),
+                      });
+                    }}
+                    className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
+                  >
+                    {STEP_STATUS_OPTIONS.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <input
+                type="text"
+                disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
+                placeholder="Notes..."
+                value={activeBooking.requestStock?.remarks || ''}
+                onChange={(e) =>
+                  scheduleBookingTextUpdate(activeBooking, {
+                    requestStock: {
+                      status: activeBooking.requestStock?.status || 'Pending',
+                      date: activeBooking.requestStock?.date || '',
+                      remarks: e.target.value,
+                    },
+                  })
+                }
+                onBlur={() => void flushBookingTextUpdate(activeBooking)}
+                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+              />
+            </div>
+
             {/* D. Allocation */}
             <div className="py-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1613,16 +1682,22 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                   <select
                     disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
                     value={activeBooking.allocation?.status || 'Pending'}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextAlloc = {
+                        status: e.target.value as StepStatus,
+                        date: activeBooking.allocation?.date || '',
+                        chassisNo: activeBooking.allocation?.chassisNo || '',
+                        remarks: activeBooking.allocation?.remarks || '',
+                      };
+                      const nextStage = computeAutoStage(
+                        { ...activeBooking, allocation: nextAlloc },
+                        'allocation'
+                      );
                       void updateBookingProgress(activeBooking, {
-                        allocation: {
-                          status: e.target.value as StepStatus,
-                          date: activeBooking.allocation?.date || '',
-                          chassisNo: activeBooking.allocation?.chassisNo || '',
-                          remarks: activeBooking.allocation?.remarks || '',
-                        },
-                      })
-                    }
+                        allocation: nextAlloc,
+                        ...(nextStage ? { currentStage: nextStage } : {}),
+                      });
+                    }}
                     className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
                   >
                     {STEP_STATUS_OPTIONS.map((o) => (

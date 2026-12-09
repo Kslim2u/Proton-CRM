@@ -19,8 +19,8 @@ export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
 export const BOOKING_STAGES = [
   'Pending Documents',
-  'Request Stock',
   'LOU Date',
+  'Request Stock',
   'Allocation',
   'Pre-Delivery',
   'Delivered',
