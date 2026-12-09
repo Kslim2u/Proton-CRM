@@ -256,6 +256,7 @@ export async function updateGoogleCalendarEvent(
     location?: string;
     startDateTime?: string;
     endDateTime?: string;
+    allDayDate?: string;
   }
 ): Promise<{ eventId: string; htmlLink: string; summary: string }> {
   const token = requireToken();
@@ -273,7 +274,16 @@ export async function updateGoogleCalendarEvent(
   if (typeof params.location === 'string') {
     patchBody.location = params.location.slice(0, 250);
   }
-  if (typeof params.startDateTime === 'string' && params.startDateTime.trim()) {
+  if (
+    typeof params.allDayDate === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(params.allDayDate)
+  ) {
+    const nextDay = new Date(`${params.allDayDate}T00:00:00Z`);
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    const endDateStr = nextDay.toISOString().slice(0, 10);
+    patchBody.start = { date: params.allDayDate };
+    patchBody.end = { date: endDateStr };
+  } else if (typeof params.startDateTime === 'string' && params.startDateTime.trim()) {
     const parsedStart = new Date(params.startDateTime);
     if (Number.isNaN(parsedStart.getTime())) {
       throw new Error('Invalid start date & time format.');
@@ -298,13 +308,18 @@ export async function updateGoogleCalendarEvent(
     body: JSON.stringify(patchBody),
   });
 
-  if ((res.status === 404 || res.status === 410) && params.summary && params.startDateTime) {
+  if (
+    (res.status === 404 || res.status === 410) &&
+    params.summary &&
+    (params.startDateTime || params.allDayDate)
+  ) {
     return createGoogleCalendarEvent({
       summary: params.summary,
       description: params.description,
       location: params.location,
       startDateTime: params.startDateTime,
       endDateTime: params.endDateTime,
+      allDayDate: params.allDayDate,
     });
   }
 

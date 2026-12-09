@@ -111,6 +111,8 @@ export async function syncFollowUpToGoogleCalendar(
     notes ? `Notes: ${notes}` : '',
   ].filter(Boolean);
 
+  let reminderRef = doc(db, 'reminders', reminderId);
+  let snapExists = false;
   let eventId =
     canReuseExisting && existingReminder?.googleCalendarEventId
       ? existingReminder.googleCalendarEventId
@@ -119,6 +121,31 @@ export async function syncFollowUpToGoogleCalendar(
     canReuseExisting && existingReminder?.googleCalendarHtmlLink
       ? existingReminder.googleCalendarHtmlLink
       : '';
+
+  try {
+    const snap = await getDoc(reminderRef);
+    if (snap.exists()) {
+      const snapData = snap.data();
+      if (snapData?.status === 'Completed') {
+        reminderId = `${baseReminderId}_${Date.now()}`.slice(0, 128);
+        reminderRef = doc(db, 'reminders', reminderId);
+        snapExists = false;
+        eventId = '';
+        htmlLink = '';
+      } else {
+        snapExists = true;
+        if (!eventId && typeof snapData?.googleCalendarEventId === 'string') {
+          eventId = snapData.googleCalendarEventId;
+        }
+        if (!htmlLink && typeof snapData?.googleCalendarHtmlLink === 'string') {
+          htmlLink = snapData.googleCalendarHtmlLink;
+        }
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `reminders/${reminderId}`);
+  }
+
   let updatedExisting = false;
 
   if (eventId) {
@@ -143,25 +170,23 @@ export async function syncFollowUpToGoogleCalendar(
     htmlLink = created.htmlLink;
   }
 
-  let reminderRef = doc(db, 'reminders', reminderId);
-  try {
-    let snap = await getDoc(reminderRef);
-    if (snap.exists() && snap.data()?.status === 'Completed') {
-      reminderId = `${baseReminderId}_${Date.now()}`.slice(0, 128);
-      reminderRef = doc(db, 'reminders', reminderId);
-      snap = await getDoc(reminderRef);
-    }
+  const safeTitle = (summary.trim() || 'Follow-Up Reminder').slice(0, 200);
+  const safeCustomerName = (customerName.trim() || 'Customer').slice(0, 120);
+  const safePlate = (carPlateNumber?.trim() || 'N/A').slice(0, 20);
+  const safeEventId = eventId.slice(0, 200);
+  const safeHtmlLink = htmlLink.slice(0, 500);
 
-    if (snap.exists()) {
+  try {
+    if (snapExists) {
       await updateDoc(reminderRef, {
-        title: summary.slice(0, 200),
-        customerName: customerName.slice(0, 120),
-        carPlateNumber: (carPlateNumber || 'N/A').slice(0, 20),
+        title: safeTitle,
+        customerName: safeCustomerName,
+        carPlateNumber: safePlate,
         dueDate: nextFollowUpDate,
         daysBefore: 0,
         status: 'Notified',
-        googleCalendarEventId: eventId,
-        googleCalendarHtmlLink: htmlLink,
+        googleCalendarEventId: safeEventId,
+        googleCalendarHtmlLink: safeHtmlLink,
         assignedAdvisorId,
         visibleToUids,
         updatedAt: serverTimestamp(),
@@ -171,14 +196,14 @@ export async function syncFollowUpToGoogleCalendar(
         type: kind,
         targetId,
         targetCollection,
-        title: summary.slice(0, 200),
-        customerName: customerName.slice(0, 120),
-        carPlateNumber: (carPlateNumber || 'N/A').slice(0, 20),
+        title: safeTitle,
+        customerName: safeCustomerName,
+        carPlateNumber: safePlate,
         dueDate: nextFollowUpDate,
         daysBefore: 0,
         status: 'Notified',
-        googleCalendarEventId: eventId,
-        googleCalendarHtmlLink: htmlLink,
+        googleCalendarEventId: safeEventId,
+        googleCalendarHtmlLink: safeHtmlLink,
         assignedAdvisorId,
         ownerId,
         visibleToUids,
@@ -191,7 +216,7 @@ export async function syncFollowUpToGoogleCalendar(
     handleFirestoreError(err, OperationType.WRITE, `reminders/${reminderId}`);
   }
 
-  return { reminderId, eventId, htmlLink, updatedExisting };
+  return { reminderId, eventId: safeEventId, htmlLink: safeHtmlLink, updatedExisting };
 }
 
 export async function completeFollowUpReminder(reminder: Reminder): Promise<void> {

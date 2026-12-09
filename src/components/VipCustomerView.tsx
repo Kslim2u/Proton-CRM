@@ -17,6 +17,7 @@ import {
   addDoc,
   collection,
   doc,
+  getDoc,
   updateDoc,
   deleteDoc,
   setDoc,
@@ -28,6 +29,7 @@ import {
   uploadVipDocumentToDrive,
   deleteDriveFile,
   createGoogleCalendarEvent,
+  updateGoogleCalendarEvent,
 } from '../lib/googleWorkspace';
 import { useAuth } from '../context/AuthContext';
 import { useSalesData } from '../context/SalesDataContext';
@@ -175,58 +177,81 @@ export const VipCustomerView: React.FC = () => {
       isDemo: boolean;
     }
   ) => {
+    if (!user) return;
     const batch = writeBatch(db);
-    const thresholds = [
-      { days: 30, type: 'Insurance 30d' },
-      { days: 14, type: 'Insurance 14d' },
-      { days: 7, type: 'Insurance 7d' },
-    ] as const;
+    const items = [
+      {
+        id: `${vipId}_ins_30`,
+        type: 'Insurance 30d' as const,
+        title: `Insurance Expiry (30d prior) - ${vipData.carPlateNumber}`.slice(0, 200),
+        dueDate: subtractDaysIso(vipData.insuranceExpiryDate, 30),
+        daysBefore: 30,
+      },
+      {
+        id: `${vipId}_ins_14`,
+        type: 'Insurance 14d' as const,
+        title: `Insurance Expiry (14d prior) - ${vipData.carPlateNumber}`.slice(0, 200),
+        dueDate: subtractDaysIso(vipData.insuranceExpiryDate, 14),
+        daysBefore: 14,
+      },
+      {
+        id: `${vipId}_ins_7`,
+        type: 'Insurance 7d' as const,
+        title: `Insurance Expiry (7d prior) - ${vipData.carPlateNumber}`.slice(0, 200),
+        dueDate: subtractDaysIso(vipData.insuranceExpiryDate, 7),
+        daysBefore: 7,
+      },
+      {
+        id: `${vipId}_roadtax`,
+        type: 'Road Tax' as const,
+        title: `Road Tax Expiry - ${vipData.carPlateNumber}`.slice(0, 200),
+        dueDate: vipData.roadTaxExpiryDate,
+        daysBefore: 0,
+      },
+    ];
 
-    for (const t of thresholds) {
-      batch.set(
-        doc(db, 'reminders', `${vipId}_ins_${t.days}`),
-        {
-          type: t.type,
+    const safeCustomerName = (vipData.customerName.trim() || 'Customer').slice(0, 120);
+    const safePlate = (vipData.carPlateNumber.trim() || 'N/A').slice(0, 20);
+
+    for (const item of items) {
+      const ref = doc(db, 'reminders', item.id);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        const existingData = snap.data();
+        if (existingData?.status === 'Completed') {
+          continue;
+        }
+        batch.update(ref, {
+          title: item.title,
+          customerName: safeCustomerName,
+          carPlateNumber: safePlate,
+          dueDate: item.dueDate,
+          daysBefore: item.daysBefore,
+          status: existingData?.status === 'Notified' ? 'Notified' : 'Pending',
+          assignedAdvisorId: vipData.assignedAdvisorId,
+          visibleToUids: vipData.visibleToUids,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(ref, {
+          type: item.type,
           targetId: vipId,
           targetCollection: 'vipCustomers',
-          title: `Insurance Expiry (${t.days}d prior) - ${vipData.carPlateNumber}`,
-          customerName: vipData.customerName,
-          carPlateNumber: vipData.carPlateNumber,
-          dueDate: subtractDaysIso(vipData.insuranceExpiryDate, t.days),
-          daysBefore: t.days,
+          title: item.title,
+          customerName: safeCustomerName,
+          carPlateNumber: safePlate,
+          dueDate: item.dueDate,
+          daysBefore: item.daysBefore,
           status: 'Pending',
           assignedAdvisorId: vipData.assignedAdvisorId,
-          ownerId: vipData.ownerId,
+          ownerId: user.uid,
           visibleToUids: vipData.visibleToUids,
           isDemo: vipData.isDemo,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+        });
+      }
     }
-
-    batch.set(
-      doc(db, 'reminders', `${vipId}_roadtax`),
-      {
-        type: 'Road Tax',
-        targetId: vipId,
-        targetCollection: 'vipCustomers',
-        title: `Road Tax Expiry - ${vipData.carPlateNumber}`,
-        customerName: vipData.customerName,
-        carPlateNumber: vipData.carPlateNumber,
-        dueDate: vipData.roadTaxExpiryDate,
-        daysBefore: 0,
-        status: 'Pending',
-        assignedAdvisorId: vipData.assignedAdvisorId,
-        ownerId: vipData.ownerId,
-        visibleToUids: vipData.visibleToUids,
-        isDemo: vipData.isDemo,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
 
     await batch.commit();
   };
@@ -399,47 +424,108 @@ export const VipCustomerView: React.FC = () => {
         },
       ];
 
-      for (const item of eventsToCreate) {
-        const created = await createGoogleCalendarEvent({
-          summary: item.summary,
-          description: item.description,
-          allDayDate: item.date,
-          reminderMinutes: 540,
-        });
+      const safeCustomerName = (vip.customerName.trim() || 'Customer').slice(0, 120);
+      const safePlate = (vip.carPlateNumber.trim() || 'N/A').slice(0, 20);
+      const safeVisibleUids =
+        Array.isArray(vip.visibleToUids) && vip.visibleToUids.length > 0
+          ? vip.visibleToUids.slice(0, 20)
+          : buildVisibleUids(vip.assignedAdvisorId);
 
-        await setDoc(
-          doc(db, 'reminders', item.reminderId),
-          {
-            type: item.type,
-            targetId: vip.id,
-            targetCollection: 'vipCustomers',
-            title: item.summary,
-            customerName: vip.customerName,
-            carPlateNumber: vip.carPlateNumber,
-            dueDate: item.date,
-            daysBefore: item.daysBefore,
-            status: 'Notified',
-            googleCalendarEventId: created.eventId,
-            googleCalendarHtmlLink: created.htmlLink,
-            assignedAdvisorId: vip.assignedAdvisorId,
-            ownerId: vip.ownerId,
-            visibleToUids: vip.visibleToUids,
-            isDemo: vip.isDemo,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
+      for (const item of eventsToCreate) {
+        let reminderId = item.reminderId;
+        let reminderRef = doc(db, 'reminders', reminderId);
+        let snapExists = false;
+        let existingEventId = '';
+
+        try {
+          const snap = await getDoc(reminderRef);
+          if (snap.exists()) {
+            const snapData = snap.data();
+            if (snapData?.status === 'Completed') {
+              reminderId = `${item.reminderId}_${Date.now()}`.slice(0, 128);
+              reminderRef = doc(db, 'reminders', reminderId);
+              snapExists = false;
+            } else {
+              snapExists = true;
+              if (typeof snapData?.googleCalendarEventId === 'string') {
+                existingEventId = snapData.googleCalendarEventId;
+              }
+            }
+          }
+        } catch (fsErr) {
+          handleFirestoreError(fsErr, OperationType.GET, `reminders/${reminderId}`);
+        }
+
+        const syncedEvent = existingEventId
+          ? await updateGoogleCalendarEvent(existingEventId, {
+              summary: item.summary,
+              description: item.description,
+              allDayDate: item.date,
+            })
+          : await createGoogleCalendarEvent({
+              summary: item.summary,
+              description: item.description,
+              allDayDate: item.date,
+              reminderMinutes: 540,
+            });
+
+        const safeTitle = item.summary.slice(0, 200);
+        const safeEventId = syncedEvent.eventId.slice(0, 200);
+        const safeHtmlLink = syncedEvent.htmlLink.slice(0, 500);
+
+        try {
+          if (snapExists) {
+            await updateDoc(reminderRef, {
+              title: safeTitle,
+              customerName: safeCustomerName,
+              carPlateNumber: safePlate,
+              dueDate: item.date,
+              daysBefore: item.daysBefore,
+              status: 'Notified',
+              googleCalendarEventId: safeEventId,
+              googleCalendarHtmlLink: safeHtmlLink,
+              assignedAdvisorId: vip.assignedAdvisorId,
+              visibleToUids: safeVisibleUids,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(reminderRef, {
+              type: item.type,
+              targetId: vip.id,
+              targetCollection: 'vipCustomers',
+              title: safeTitle,
+              customerName: safeCustomerName,
+              carPlateNumber: safePlate,
+              dueDate: item.date,
+              daysBefore: item.daysBefore,
+              status: 'Notified',
+              googleCalendarEventId: safeEventId,
+              googleCalendarHtmlLink: safeHtmlLink,
+              assignedAdvisorId: vip.assignedAdvisorId,
+              ownerId: user.uid,
+              visibleToUids: safeVisibleUids,
+              isDemo: vip.isDemo,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (fsErr) {
+          handleFirestoreError(fsErr, OperationType.WRITE, `reminders/${reminderId}`);
+        }
       }
 
-      await updateDoc(doc(db, 'vipCustomers', vip.id), {
-        calendarSyncedAt: new Date().toISOString(),
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(doc(db, 'vipCustomers', vip.id), {
+          calendarSyncedAt: new Date().toISOString(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (fsErr) {
+        handleFirestoreError(fsErr, OperationType.UPDATE, `vipCustomers/${vip.id}`);
+      }
 
       setActionMsg({
         type: 'ok',
-        text: 'Renewal events added to Google Calendar.',
+        text: 'Renewal events synced to Google Calendar.',
       });
     } catch (err) {
       setActionMsg({

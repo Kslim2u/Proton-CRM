@@ -454,7 +454,7 @@ service cloud.firestore {
 
     // 8. reminders
     match /reminders/{reminderId} {
-      allow get: if isActiveUser() && isValidId(reminderId) && isVisibleDoc(existing());
+      allow get: if isActiveUser() && isValidId(reminderId) && (resource == null || isVisibleDoc(existing()));
       allow list: if isActiveUser() && isVisibleDoc(resource.data);
       allow create: if isActiveUser() && isValidId(reminderId) && isValidReminder(incoming())
         && incoming().ownerId == request.auth.uid
