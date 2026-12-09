@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -37,7 +37,6 @@ import {
   Booking,
   BookingStage,
   CarModel,
-  DocumentVerificationStatus,
   MenuId,
   Reminder,
   StepStatus,
@@ -46,7 +45,6 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { ManageModelsModal } from './ManageModelsModal';
 
 const STEP_STATUS_OPTIONS: StepStatus[] = ['Pending', 'In Progress', 'Completed'];
-const VERIFICATION_STATUS_OPTIONS: DocumentVerificationStatus[] = ['Pending', 'Approved'];
 
 const STAGE_SHORT_LABELS: Record<BookingStage, string> = {
   'Pending Documents': 'Docs',
@@ -88,10 +86,66 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
   const [showConvertedVips, setShowConvertedVips] = useState(false);
 
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
+  const [optimisticPatches, setOptimisticPatches] = useState<
+    Record<string, Partial<Booking>>
+  >({});
+  const optimisticPatchesRef = useRef<Record<string, Partial<Booking>>>({});
+  const patchRevisionRef = useRef<
+    Record<string, Partial<Record<keyof Booking, number>>>
+  >({});
+  const nextRevisionRef = useRef(0);
+  const textSaveTimersRef = useRef<Record<string, number>>({});
+  const pendingTextPayloadsRef = useRef<Record<string, Partial<Booking>>>({});
+
   const selectedBooking = useMemo(
     () => filteredBookings.find((b) => b.id === selectedBookingId) || null,
     [filteredBookings, selectedBookingId]
   );
+
+  const mergeBookingWithPatch = (
+    base: Booking,
+    patch?: Partial<Booking>
+  ): Booking => {
+    if (!patch) return base;
+    return {
+      ...base,
+      ...patch,
+      pendingDocuments: patch.pendingDocuments
+        ? { ...base.pendingDocuments, ...patch.pendingDocuments }
+        : base.pendingDocuments,
+      requestStock: patch.requestStock
+        ? { ...base.requestStock, ...patch.requestStock }
+        : base.requestStock,
+      louDate: patch.louDate
+        ? { ...base.louDate, ...patch.louDate }
+        : base.louDate,
+      allocation: patch.allocation
+        ? { ...base.allocation, ...patch.allocation }
+        : base.allocation,
+      preDelivery: patch.preDelivery
+        ? { ...base.preDelivery, ...patch.preDelivery }
+        : base.preDelivery,
+      delivery: patch.delivery
+        ? { ...base.delivery, ...patch.delivery }
+        : base.delivery,
+    };
+  };
+
+  const activeBooking = useMemo(
+    () =>
+      selectedBooking
+        ? mergeBookingWithPatch(selectedBooking, optimisticPatches[selectedBooking.id])
+        : null,
+    [selectedBooking, optimisticPatches]
+  );
+
+  useEffect(() => {
+    return () => {
+      Object.values(textSaveTimersRef.current).forEach((timerId) => {
+        window.clearTimeout(timerId);
+      });
+    };
+  }, []);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showModelModal, setShowModelModal] = useState(false);
@@ -339,7 +393,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
       tradeIn: tradeIn.trim().slice(0, 250),
       pendingDocuments: {
         documentCollection: 'Pending' as StepStatus,
-        documentVerification: 'Pending' as DocumentVerificationStatus,
+        documentVerification: 'Pending' as StepStatus,
         agreementSigning: 'Pending' as StepStatus,
         date: todayIso,
         remarks: '',
@@ -399,20 +453,167 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
     }
   };
 
+  const mergePatchValues = (
+    existingPatch: Partial<Booking> | undefined,
+    incomingPatch: Partial<Booking>
+  ): Partial<Booking> => ({
+    ...existingPatch,
+    ...incomingPatch,
+    pendingDocuments: incomingPatch.pendingDocuments
+      ? { ...existingPatch?.pendingDocuments, ...incomingPatch.pendingDocuments }
+      : existingPatch?.pendingDocuments,
+    requestStock: incomingPatch.requestStock
+      ? { ...existingPatch?.requestStock, ...incomingPatch.requestStock }
+      : existingPatch?.requestStock,
+    louDate: incomingPatch.louDate
+      ? { ...existingPatch?.louDate, ...incomingPatch.louDate }
+      : existingPatch?.louDate,
+    allocation: incomingPatch.allocation
+      ? { ...existingPatch?.allocation, ...incomingPatch.allocation }
+      : existingPatch?.allocation,
+    preDelivery: incomingPatch.preDelivery
+      ? { ...existingPatch?.preDelivery, ...incomingPatch.preDelivery }
+      : existingPatch?.preDelivery,
+    delivery: incomingPatch.delivery
+      ? { ...existingPatch?.delivery, ...incomingPatch.delivery }
+      : existingPatch?.delivery,
+  });
+
+  const applyOptimisticPatch = (
+    bookingId: string,
+    patch: Partial<Booking>
+  ): Partial<Record<keyof Booking, number>> => {
+    const revMap: Partial<Record<keyof Booking, number>> = {
+      ...(patchRevisionRef.current[bookingId] || {}),
+    };
+    const assignedRevs: Partial<Record<keyof Booking, number>> = {};
+    for (const k of Object.keys(patch) as (keyof Booking)[]) {
+      const rev = ++nextRevisionRef.current;
+      revMap[k] = rev;
+      assignedRevs[k] = rev;
+    }
+    patchRevisionRef.current[bookingId] = revMap;
+
+    const nextPatch = mergePatchValues(optimisticPatchesRef.current[bookingId], patch);
+    optimisticPatchesRef.current = {
+      ...optimisticPatchesRef.current,
+      [bookingId]: nextPatch,
+    };
+    setOptimisticPatches(optimisticPatchesRef.current);
+    return assignedRevs;
+  };
+
+  const clearOptimisticPatch = (
+    bookingId: string,
+    savedRevs: Partial<Record<keyof Booking, number>>
+  ) => {
+    const current = optimisticPatchesRef.current[bookingId];
+    if (!current) return;
+    const latestRevs = patchRevisionRef.current[bookingId] || {};
+    const remaining: Partial<Booking> = { ...current };
+    for (const [k, rev] of Object.entries(savedRevs) as [keyof Booking, number][]) {
+      if (latestRevs[k] === rev) {
+        delete remaining[k];
+      }
+    }
+    const nextMap = { ...optimisticPatchesRef.current };
+    if (Object.keys(remaining).length === 0) {
+      delete nextMap[bookingId];
+    } else {
+      nextMap[bookingId] = remaining;
+    }
+    optimisticPatchesRef.current = nextMap;
+    setOptimisticPatches(nextMap);
+  };
+
+  const formatBookingSaveError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err);
+    const lower = raw.toLowerCase();
+    if (lower.includes('permission-denied') || lower.includes('insufficient permissions')) {
+      return 'Permission denied when updating this booking. Ensure your account is active and assigned to this booking.';
+    }
+    return raw || 'Failed to save booking update.';
+  };
+
   const updateBookingProgress = async (
     booking: Booking,
     patch: Partial<Booking>
   ) => {
-    setFeedback(null);
+    const assignedRevs = applyOptimisticPatch(booking.id, patch);
+
+    // Cancel any pending debounced text save for overlapping top-level keys so it doesn't send stale values
+    const mergedPatch = { ...patch };
+    const pendingText = pendingTextPayloadsRef.current[booking.id];
+    if (pendingText) {
+      for (const k of Object.keys(mergedPatch) as (keyof Booking)[]) {
+        if (k in pendingText) {
+          delete pendingText[k];
+        }
+      }
+    }
+
     try {
       await updateDoc(doc(db, 'bookings', booking.id), {
-        ...patch,
+        ...mergedPatch,
         updatedAt: serverTimestamp(),
       });
+      clearOptimisticPatch(booking.id, assignedRevs);
       setFeedback({ type: 'ok', text: 'Saved.' });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `bookings/${booking.id}`);
+      clearOptimisticPatch(booking.id, assignedRevs);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `bookings/${booking.id}`);
+      } catch {
+        // Logged via handleFirestoreError; surface readable error banner instead of silent failure
+      }
+      setFeedback({ type: 'err', text: formatBookingSaveError(err) });
     }
+  };
+
+  const scheduleBookingTextUpdate = (
+    booking: Booking,
+    patch: Partial<Booking>
+  ) => {
+    applyOptimisticPatch(booking.id, patch);
+    pendingTextPayloadsRef.current[booking.id] = mergePatchValues(
+      pendingTextPayloadsRef.current[booking.id],
+      patch
+    );
+
+    const existingTimer = textSaveTimersRef.current[booking.id];
+    if (existingTimer) {
+      window.clearTimeout(existingTimer);
+    }
+
+    textSaveTimersRef.current[booking.id] = window.setTimeout(() => {
+      void flushBookingTextUpdate(booking);
+    }, 700);
+  };
+
+  const flushBookingTextUpdate = async (booking: Booking) => {
+    const existingTimer = textSaveTimersRef.current[booking.id];
+    if (existingTimer) {
+      window.clearTimeout(existingTimer);
+      delete textSaveTimersRef.current[booking.id];
+    }
+
+    const payload = pendingTextPayloadsRef.current[booking.id];
+    if (!payload || Object.keys(payload).length === 0) return;
+    delete pendingTextPayloadsRef.current[booking.id];
+
+    const latestBase =
+      filteredBookings.find((b) => b.id === booking.id) || booking;
+    const mergedForWrite = mergeBookingWithPatch(
+      latestBase,
+      optimisticPatchesRef.current[booking.id]
+    );
+
+    const writePayload: Partial<Booking> = {};
+    for (const k of Object.keys(payload) as (keyof Booking)[]) {
+      (writePayload as Record<string, unknown>)[k] = mergedForWrite[k];
+    }
+
+    await updateBookingProgress(mergedForWrite, writePayload);
   };
 
   const handleNotifyAdvisor = async (booking: Booking) => {
@@ -957,25 +1158,25 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
         </div>
 
         {/* Detail Drawer */}
-        {selectedBooking && (
+        {activeBooking && (
           <div className="lg:col-span-6 surface-card rounded-2xl p-6 divide-y divide-slate-200/60">
             <div className="flex items-start justify-between gap-3 pb-4">
               <div>
                 <h2 className="text-lg font-semibold text-[#0A1428]">
-                  {selectedBooking.customerName}
+                  {activeBooking.customerName}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {selectedBooking.carModel} · {selectedBooking.assignedAdvisorName || 'Advisor'}
-                  {selectedBooking.tradeIn && selectedBooking.tradeIn !== 'None'
-                    ? ` · ${selectedBooking.tradeIn}`
+                  {activeBooking.carModel} · {activeBooking.assignedAdvisorName || 'Advisor'}
+                  {activeBooking.tradeIn && activeBooking.tradeIn !== 'None'
+                    ? ` · ${activeBooking.tradeIn}`
                     : ''}
                 </p>
               </div>
               <div className="flex items-center gap-2 flex-wrap justify-end">
-                {!selectedBooking.convertedVipId ? (
+                {!activeBooking.convertedVipId ? (
                   <button
                     type="button"
-                    onClick={() => openConvertToVipModal(selectedBooking)}
+                    onClick={() => openConvertToVipModal(activeBooking)}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-gradient-to-r from-[#C8102E] to-[#B00D28] hover:brightness-110 rounded-lg whitespace-nowrap shadow-xs"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />
@@ -993,7 +1194,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                 )}
                 <button
                   type="button"
-                  onClick={() => handleNotifyAdvisor(selectedBooking)}
+                  onClick={() => handleNotifyAdvisor(activeBooking)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0A1428] hover:bg-[#132444] rounded-lg whitespace-nowrap"
                 >
                   <Bell className="w-3.5 h-3.5" />
@@ -1009,7 +1210,16 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
               </div>
             </div>
 
-            {selectedBooking.currentStage === 'Delivered' && !isAdmin && (
+            {feedback && feedback.type === 'err' && (
+              <div className="py-3">
+                <div className="px-3 py-2 rounded-xl text-xs bg-red-50/90 text-red-700 border border-red-200/70 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{feedback.text}</span>
+                </div>
+              </div>
+            )}
+
+            {activeBooking.currentStage === 'Delivered' && !isAdmin && (
               <div className="py-3 text-xs text-slate-500">
                 Completed & locked (Admin only).
               </div>
@@ -1023,13 +1233,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                 </label>
                 <input
                   type="text"
-                  disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
-                  value={selectedBooking.carNumber || ''}
+                  disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
+                  value={activeBooking.carNumber || ''}
                   onChange={(e) =>
-                    updateBookingProgress(selectedBooking, {
+                    scheduleBookingTextUpdate(activeBooking, {
                       carNumber: e.target.value.toUpperCase().slice(0, 30),
                     })
                   }
+                  onBlur={() => void flushBookingTextUpdate(activeBooking)}
                   className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-lg"
                 />
               </div>
@@ -1039,10 +1250,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                 </label>
                 <input
                   type="date"
-                  disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
-                  value={selectedBooking.nextFollowUpDate || ''}
+                  disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
+                  value={activeBooking.nextFollowUpDate || ''}
                   onChange={(e) =>
-                    updateBookingProgress(selectedBooking, {
+                    void updateBookingProgress(activeBooking, {
                       nextFollowUpDate: e.target.value,
                     })
                   }
@@ -1054,10 +1265,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                   Stage
                 </label>
                 <select
-                  disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
-                  value={selectedBooking.currentStage}
+                  disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
+                  value={activeBooking.currentStage}
                   onChange={(e) =>
-                    updateBookingProgress(selectedBooking, {
+                    void updateBookingProgress(activeBooking, {
                       currentStage: e.target.value as BookingStage,
                     })
                   }
@@ -1074,14 +1285,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
 
             {/* Follow-Up Calendar Sync */}
             {(() => {
-              const reminder = bookingReminderMap.get(selectedBooking.id);
-              const isBusy = busyCalendarId === selectedBooking.id;
+              const reminder = bookingReminderMap.get(activeBooking.id);
+              const isBusy = busyCalendarId === activeBooking.id;
               const isLinked = Boolean(
                 reminder &&
                   reminder.status !== 'Completed' &&
                   reminder.googleCalendarHtmlLink
               );
-              const followDate = selectedBooking.nextFollowUpDate || '';
+              const followDate = activeBooking.nextFollowUpDate || '';
 
               return (
                 <div className="py-4 space-y-2.5">
@@ -1125,7 +1336,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                       type="button"
                       disabled={isBusy || !followDate}
                       onClick={() =>
-                        handleRequestCalendarSync(selectedBooking, followDate)
+                        handleRequestCalendarSync(activeBooking, followDate)
                       }
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0A1428] hover:bg-[#132444] rounded-lg whitespace-nowrap disabled:opacity-50"
                     >
@@ -1138,7 +1349,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => handleMarkReminderDone(selectedBooking, reminder)}
+                          onClick={() => handleMarkReminderDone(activeBooking, reminder)}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-700 border border-slate-200 hover:bg-emerald-50 rounded-lg whitespace-nowrap"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -1150,7 +1361,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                           onClick={() =>
                             setCalendarConfirmAction({
                               mode: 'unlink',
-                              booking: selectedBooking,
+                              booking: activeBooking,
                               reminder,
                               date: followDate,
                               time: followUpTime,
@@ -1182,16 +1393,13 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                     ['agreementSigning', 'Agreement'],
                   ] as const
                 ).map(([key, label]) => {
-                  const isVerification = key === 'documentVerification';
-                  const rawVal = selectedBooking.pendingDocuments?.[key] || 'Pending';
-                  const currentValue = isVerification
-                    ? rawVal === 'Approved' || rawVal === 'Completed'
-                      ? 'Approved'
-                      : 'Pending'
-                    : rawVal;
-                  const options = isVerification
-                    ? VERIFICATION_STATUS_OPTIONS
-                    : STEP_STATUS_OPTIONS;
+                  const rawVal = activeBooking.pendingDocuments?.[key] || 'Pending';
+                  const normalizedVal: StepStatus =
+                    rawVal === 'Approved'
+                      ? 'Completed'
+                      : rawVal === 'In Progress' || rawVal === 'Completed'
+                        ? rawVal
+                        : 'Pending';
 
                   return (
                     <div key={key}>
@@ -1199,31 +1407,36 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                         {label}
                       </label>
                       <select
-                        disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
-                        value={currentValue}
-                        onChange={(e) =>
-                          updateBookingProgress(selectedBooking, {
+                        disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
+                        value={normalizedVal}
+                        onChange={(e) => {
+                          const nextStatus = e.target.value as StepStatus;
+                          const prevDocCol =
+                            activeBooking.pendingDocuments?.documentCollection || 'Pending';
+                          const prevDocLoan =
+                            activeBooking.pendingDocuments?.documentVerification || 'Pending';
+                          const prevDocAgr =
+                            activeBooking.pendingDocuments?.agreementSigning || 'Pending';
+                          void updateBookingProgress(activeBooking, {
                             pendingDocuments: {
                               documentCollection:
-                                selectedBooking.pendingDocuments?.documentCollection ||
-                                'Pending',
+                                key === 'documentCollection' ? nextStatus : prevDocCol,
                               documentVerification:
-                                selectedBooking.pendingDocuments?.documentVerification ||
-                                'Pending',
+                                key === 'documentVerification'
+                                  ? nextStatus
+                                  : prevDocLoan === 'Approved'
+                                    ? 'Completed'
+                                    : prevDocLoan,
                               agreementSigning:
-                                selectedBooking.pendingDocuments?.agreementSigning ||
-                                'Pending',
-                              date: selectedBooking.pendingDocuments?.date || '',
-                              remarks: selectedBooking.pendingDocuments?.remarks || '',
-                              [key]: e.target.value as
-                                | StepStatus
-                                | DocumentVerificationStatus,
+                                key === 'agreementSigning' ? nextStatus : prevDocAgr,
+                              date: activeBooking.pendingDocuments?.date || '',
+                              remarks: activeBooking.pendingDocuments?.remarks || '',
                             },
-                          })
-                        }
+                          });
+                        }}
                         className="w-full text-xs border border-slate-200 rounded-lg px-2 py-1.5 bg-white"
                       >
-                        {options.map((opt) => (
+                        {STEP_STATUS_OPTIONS.map((opt) => (
                           <option key={opt} value={opt}>
                             {opt}
                           </option>
@@ -1235,24 +1448,26 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
               </div>
               <input
                 type="text"
-                disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
+                disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
                 placeholder="Notes..."
-                value={selectedBooking.pendingDocuments?.remarks || ''}
+                value={activeBooking.pendingDocuments?.remarks || ''}
                 onChange={(e) =>
-                  updateBookingProgress(selectedBooking, {
+                  scheduleBookingTextUpdate(activeBooking, {
                     pendingDocuments: {
                       documentCollection:
-                        selectedBooking.pendingDocuments?.documentCollection || 'Pending',
+                        activeBooking.pendingDocuments?.documentCollection || 'Pending',
                       documentVerification:
-                        selectedBooking.pendingDocuments?.documentVerification ||
-                        'Pending',
+                        activeBooking.pendingDocuments?.documentVerification === 'Approved'
+                          ? 'Completed'
+                          : activeBooking.pendingDocuments?.documentVerification || 'Pending',
                       agreementSigning:
-                        selectedBooking.pendingDocuments?.agreementSigning || 'Pending',
-                      date: selectedBooking.pendingDocuments?.date || '',
+                        activeBooking.pendingDocuments?.agreementSigning || 'Pending',
+                      date: activeBooking.pendingDocuments?.date || '',
                       remarks: e.target.value,
                     },
                   })
                 }
+                onBlur={() => void flushBookingTextUpdate(activeBooking)}
                 className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
               />
             </div>
@@ -1263,13 +1478,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                 <span className="text-xs font-semibold text-slate-900">B. Stock</span>
                 <div className="flex items-center gap-2">
                   <select
-                    disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
-                    value={selectedBooking.requestStock?.status || 'Pending'}
+                    disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
+                    value={activeBooking.requestStock?.status || 'Pending'}
                     onChange={(e) =>
-                      updateBookingProgress(selectedBooking, {
+                      void updateBookingProgress(activeBooking, {
                         requestStock: {
-                          ...selectedBooking.requestStock,
                           status: e.target.value as StepStatus,
+                          date: activeBooking.requestStock?.date || '',
+                          remarks: activeBooking.requestStock?.remarks || '',
                         },
                       })
                     }
@@ -1285,18 +1501,19 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
               </div>
               <input
                 type="text"
-                disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
+                disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
                 placeholder="Notes..."
-                value={selectedBooking.requestStock?.remarks || ''}
+                value={activeBooking.requestStock?.remarks || ''}
                 onChange={(e) =>
-                  updateBookingProgress(selectedBooking, {
+                  scheduleBookingTextUpdate(activeBooking, {
                     requestStock: {
-                      status: selectedBooking.requestStock?.status || 'Pending',
-                      date: selectedBooking.requestStock?.date || '',
+                      status: activeBooking.requestStock?.status || 'Pending',
+                      date: activeBooking.requestStock?.date || '',
                       remarks: e.target.value,
                     },
                   })
                 }
+                onBlur={() => void flushBookingTextUpdate(activeBooking)}
                 className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
               />
             </div>
@@ -1307,13 +1524,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                 <span className="text-xs font-semibold text-slate-900">C. LOU</span>
                 <div className="flex items-center gap-2">
                   <select
-                    disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
-                    value={selectedBooking.louDate?.status || 'Pending'}
+                    disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
+                    value={activeBooking.louDate?.status || 'Pending'}
                     onChange={(e) =>
-                      updateBookingProgress(selectedBooking, {
+                      void updateBookingProgress(activeBooking, {
                         louDate: {
-                          ...selectedBooking.louDate,
                           status: e.target.value as StepStatus,
+                          date: activeBooking.louDate?.date || '',
+                          remarks: activeBooking.louDate?.remarks || '',
                         },
                       })
                     }
@@ -1327,13 +1545,13 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                   </select>
                   <input
                     type="date"
-                    disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
-                    value={selectedBooking.louDate?.date || ''}
+                    disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
+                    value={activeBooking.louDate?.date || ''}
                     onChange={(e) =>
-                      updateBookingProgress(selectedBooking, {
+                      void updateBookingProgress(activeBooking, {
                         louDate: {
-                          status: selectedBooking.louDate?.status || 'Pending',
-                          remarks: selectedBooking.louDate?.remarks || '',
+                          status: activeBooking.louDate?.status || 'Pending',
+                          remarks: activeBooking.louDate?.remarks || '',
                           date: e.target.value,
                         },
                       })
@@ -1344,18 +1562,19 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
               </div>
               <input
                 type="text"
-                disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
+                disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
                 placeholder="Bank / LOU notes..."
-                value={selectedBooking.louDate?.remarks || ''}
+                value={activeBooking.louDate?.remarks || ''}
                 onChange={(e) =>
-                  updateBookingProgress(selectedBooking, {
+                  scheduleBookingTextUpdate(activeBooking, {
                     louDate: {
-                      status: selectedBooking.louDate?.status || 'Pending',
-                      date: selectedBooking.louDate?.date || '',
+                      status: activeBooking.louDate?.status || 'Pending',
+                      date: activeBooking.louDate?.date || '',
                       remarks: e.target.value,
                     },
                   })
                 }
+                onBlur={() => void flushBookingTextUpdate(activeBooking)}
                 className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
               />
             </div>
@@ -1366,13 +1585,15 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                 <span className="text-xs font-semibold text-slate-900">D. Allocation</span>
                 <div className="flex items-center gap-2">
                   <select
-                    disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
-                    value={selectedBooking.allocation?.status || 'Pending'}
+                    disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
+                    value={activeBooking.allocation?.status || 'Pending'}
                     onChange={(e) =>
-                      updateBookingProgress(selectedBooking, {
+                      void updateBookingProgress(activeBooking, {
                         allocation: {
-                          ...selectedBooking.allocation,
                           status: e.target.value as StepStatus,
+                          date: activeBooking.allocation?.date || '',
+                          chassisNo: activeBooking.allocation?.chassisNo || '',
+                          remarks: activeBooking.allocation?.remarks || '',
                         },
                       })
                     }
@@ -1389,36 +1610,38 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
-                  disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
+                  disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
                   placeholder="Chassis No."
-                  value={selectedBooking.allocation?.chassisNo || ''}
+                  value={activeBooking.allocation?.chassisNo || ''}
                   onChange={(e) =>
-                    updateBookingProgress(selectedBooking, {
+                    scheduleBookingTextUpdate(activeBooking, {
                       allocation: {
-                        status: selectedBooking.allocation?.status || 'Pending',
-                        date: selectedBooking.allocation?.date || '',
-                        remarks: selectedBooking.allocation?.remarks || '',
+                        status: activeBooking.allocation?.status || 'Pending',
+                        date: activeBooking.allocation?.date || '',
+                        remarks: activeBooking.allocation?.remarks || '',
                         chassisNo: e.target.value,
                       },
                     })
                   }
+                  onBlur={() => void flushBookingTextUpdate(activeBooking)}
                   className="px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-lg"
                 />
                 <input
                   type="text"
-                  disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
+                  disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
                   placeholder="Notes..."
-                  value={selectedBooking.allocation?.remarks || ''}
+                  value={activeBooking.allocation?.remarks || ''}
                   onChange={(e) =>
-                    updateBookingProgress(selectedBooking, {
+                    scheduleBookingTextUpdate(activeBooking, {
                       allocation: {
-                        status: selectedBooking.allocation?.status || 'Pending',
-                        date: selectedBooking.allocation?.date || '',
-                        chassisNo: selectedBooking.allocation?.chassisNo || '',
+                        status: activeBooking.allocation?.status || 'Pending',
+                        date: activeBooking.allocation?.date || '',
+                        chassisNo: activeBooking.allocation?.chassisNo || '',
                         remarks: e.target.value,
                       },
                     })
                   }
+                  onBlur={() => void flushBookingTextUpdate(activeBooking)}
                   className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
@@ -1438,21 +1661,21 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
                     ['tinted', 'Tint'],
                   ] as const
                 ).map(([key, label]) => {
-                  const checked = Boolean(selectedBooking.preDelivery?.[key]);
+                  const checked = Boolean(activeBooking.preDelivery?.[key]);
                   return (
                     <button
                       key={key}
                       type="button"
-                      disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
+                      disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
                       onClick={() =>
-                        updateBookingProgress(selectedBooking, {
+                        void updateBookingProgress(activeBooking, {
                           preDelivery: {
-                            pdc: Boolean(selectedBooking.preDelivery?.pdc),
-                            freeGift: Boolean(selectedBooking.preDelivery?.freeGift),
-                            ucm: Boolean(selectedBooking.preDelivery?.ucm),
-                            tinted: Boolean(selectedBooking.preDelivery?.tinted),
-                            date: selectedBooking.preDelivery?.date || '',
-                            remarks: selectedBooking.preDelivery?.remarks || '',
+                            pdc: Boolean(activeBooking.preDelivery?.pdc),
+                            freeGift: Boolean(activeBooking.preDelivery?.freeGift),
+                            ucm: Boolean(activeBooking.preDelivery?.ucm),
+                            tinted: Boolean(activeBooking.preDelivery?.tinted),
+                            date: activeBooking.preDelivery?.date || '',
+                            remarks: activeBooking.preDelivery?.remarks || '',
                             [key]: !checked,
                           },
                         })
@@ -1480,20 +1703,20 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold text-slate-900">F. Delivery</h3>
                 <div className="flex items-center gap-2">
-                  {selectedBooking.currentStage !== 'Delivered' && (
+                  {activeBooking.currentStage !== 'Delivered' && (
                     <button
                       type="button"
                       onClick={() =>
-                        updateBookingProgress(selectedBooking, {
+                        void updateBookingProgress(activeBooking, {
                           currentStage: 'Delivered',
                           delivery: {
                             status: 'Completed',
                             deliveryDate:
-                              selectedBooking.delivery?.deliveryDate || todayIso,
+                              activeBooking.delivery?.deliveryDate || todayIso,
                             completedDetails:
-                              selectedBooking.delivery?.completedDetails ||
+                              activeBooking.delivery?.completedDetails ||
                               'Handed over.',
-                            remarks: selectedBooking.delivery?.remarks || '',
+                            remarks: activeBooking.delivery?.remarks || '',
                           },
                         })
                       }
@@ -1506,26 +1729,27 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
               </div>
               <textarea
                 rows={2}
-                disabled={selectedBooking.currentStage === 'Delivered' && !isAdmin}
+                disabled={activeBooking.currentStage === 'Delivered' && !isAdmin}
                 placeholder="Handover notes..."
-                value={selectedBooking.delivery?.completedDetails || ''}
+                value={activeBooking.delivery?.completedDetails || ''}
                 onChange={(e) =>
-                  updateBookingProgress(selectedBooking, {
+                  scheduleBookingTextUpdate(activeBooking, {
                     delivery: {
-                      status: selectedBooking.delivery?.status || 'Pending',
-                      deliveryDate: selectedBooking.delivery?.deliveryDate || '',
-                      remarks: selectedBooking.delivery?.remarks || '',
+                      status: activeBooking.delivery?.status || 'Pending',
+                      deliveryDate: activeBooking.delivery?.deliveryDate || '',
+                      remarks: activeBooking.delivery?.remarks || '',
                       completedDetails: e.target.value,
                     },
                   })
                 }
+                onBlur={() => void flushBookingTextUpdate(activeBooking)}
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl"
               />
               <div className="flex items-center justify-end">
-                {!selectedBooking.convertedVipId ? (
+                {!activeBooking.convertedVipId ? (
                   <button
                     type="button"
-                    onClick={() => openConvertToVipModal(selectedBooking)}
+                    onClick={() => openConvertToVipModal(activeBooking)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-r from-[#C8102E] to-[#B00D28] hover:brightness-110 rounded-xl shadow-[0_4px_12px_-3px_rgba(200,16,46,0.35)] whitespace-nowrap"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />
