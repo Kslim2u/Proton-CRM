@@ -75,8 +75,15 @@ function subtractDaysIso(dateStr: string, days: number): string {
 }
 
 export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
-  const { user, profile, teamMembers, isAdmin, googleConnected, connectGoogleWorkspace } =
-    useAuth();
+  const {
+    user,
+    profile,
+    teamMembers,
+    isAdmin,
+    isManager,
+    googleConnected,
+    connectGoogleWorkspace,
+  } = useAuth();
   const { filteredBookings, filteredReminders, allCarModels, buildVisibleUids } =
     useSalesData();
 
@@ -526,11 +533,30 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
     setOptimisticPatches(nextMap);
   };
 
-  const formatBookingSaveError = (err: unknown): string => {
+  const formatBookingSaveError = (err: unknown, booking: Booking): string => {
     const raw = err instanceof Error ? err.message : String(err);
     const lower = raw.toLowerCase();
     if (lower.includes('permission-denied') || lower.includes('insufficient permissions')) {
-      return 'Permission denied when updating this booking. Ensure your account is active and assigned to this booking.';
+      if (!user) {
+        return 'You must sign in before updating this booking.';
+      }
+      if (!user.emailVerified) {
+        return 'Verify your email address before updating bookings.';
+      }
+      if (profile && profile.isActive === false) {
+        return 'Your CRM account is currently inactive. Ask an administrator to activate your account.';
+      }
+      if (booking.currentStage === 'Delivered' && !isAdmin) {
+        return 'This booking is marked Delivered and locked. Only an Admin can modify delivered bookings.';
+      }
+      if (
+        !isManager &&
+        booking.ownerId !== user.uid &&
+        booking.assignedAdvisorId !== user.uid
+      ) {
+        return `Permission denied: this booking belongs to ${booking.assignedAdvisorName || 'another advisor'}. Only its creator, assigned advisor (${booking.assignedAdvisorName || 'assigned user'}), Manager, or Admin can edit it.`;
+      }
+      return 'Permission denied by Firestore rules when updating this booking. Refresh the page and verify your account permissions.';
     }
     return raw || 'Failed to save booking update.';
   };
@@ -566,7 +592,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({ onNavigate }) => {
       } catch {
         // Logged via handleFirestoreError; surface readable error banner instead of silent failure
       }
-      setFeedback({ type: 'err', text: formatBookingSaveError(err) });
+      setFeedback({ type: 'err', text: formatBookingSaveError(err, booking) });
     }
   };
 

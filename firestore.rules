@@ -376,10 +376,12 @@ service cloud.firestore {
             (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
             && (
               (incoming().diff(existing()).affectedKeys().hasOnly(['followUpHistory', 'nextFollowUpDate', 'leadStatus', 'remarks', 'updatedAt']))
+              || (incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'phone', 'leadSource', 'modelInterest', 'tradeIn', 'testDrive', 'occupation', 'location', 'expectedPurchaseDate', 'competitor', 'nextFollowUpDate', 'leadStatus', 'remarks', 'assignedAdvisorId', 'assignedAdvisorName', 'visibleToUids', 'updatedAt']))
               || (incoming().diff(existing()).affectedKeys().hasOnly(['convertedBookingId', 'leadStatus', 'updatedAt'])
                   && (!('convertedBookingId' in existing()) || existing().convertedBookingId == '')
+                  && 'convertedBookingId' in incoming()
+                  && isValidId(incoming().convertedBookingId)
                   && existsAfter(/databases/$(database)/documents/bookings/$(incoming().convertedBookingId)))
-              || (incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'phone', 'leadSource', 'modelInterest', 'tradeIn', 'testDrive', 'occupation', 'location', 'expectedPurchaseDate', 'competitor', 'nextFollowUpDate', 'leadStatus', 'remarks', 'assignedAdvisorId', 'assignedAdvisorName', 'visibleToUids', 'updatedAt']))
             )
           )
         );
@@ -401,13 +403,6 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['convertedVipId', 'updatedAt'])
-            && (!('convertedVipId' in existing()) || existing().convertedVipId == '')
-            && incoming().convertedVipId is string && incoming().convertedVipId.size() >= 1
-            && existsAfter(/databases/$(database)/documents/vipCustomers/$(incoming().convertedVipId))
-          )
-          || (
             existing().currentStage != 'Delivered'
             && (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
             && (
@@ -415,6 +410,14 @@ service cloud.firestore {
               || (incoming().diff(existing()).affectedKeys().hasOnly(['advisorNotifiedAt', 'updatedAt']))
               || (incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'phone', 'carModel', 'carNumber', 'tradeIn', 'nextFollowUpDate', 'assignedAdvisorId', 'assignedAdvisorName', 'visibleToUids', 'updatedAt']))
             )
+          )
+          || (
+            (isManager() || existing().ownerId == request.auth.uid || existing().assignedAdvisorId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['convertedVipId', 'updatedAt'])
+            && (!('convertedVipId' in existing()) || existing().convertedVipId == '')
+            && 'convertedVipId' in incoming()
+            && isValidId(incoming().convertedVipId)
+            && existsAfter(/databases/$(database)/documents/vipCustomers/$(incoming().convertedVipId))
           )
         );
       allow delete: if isActiveUser() && isValidId(bookingId) && (isAdmin() || existing().ownerId == request.auth.uid);
